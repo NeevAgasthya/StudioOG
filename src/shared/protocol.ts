@@ -1,0 +1,1022 @@
+import { z } from 'zod';
+import {
+  BINARY_CAR_FRAME_BYTES,
+  BINARY_OPCODE_CAR_TRANSFORM,
+  CAR_WORLD_BOUNDS,
+  DEFAULT_JSON_MESSAGE_CAP,
+  DEFAULT_WS_MAX_PAYLOAD,
+  MAX_JSON_NESTING_DEPTH,
+  MESSAGE_TYPE_CAPS,
+  PROTOCOL_VERSION,
+  QUAT_MAX_SQUARED_NORM,
+  QUAT_SMALLEST_THREE_SCALE,
+  SKETCH_MAX_PLAYERS,
+  SKETCH_MIN_PLAYERS,
+  TRACK_MAX_PLAYERS,
+  TRACK_MIN_PLAYERS,
+} from './constants.ts';
+import {
+  inspectJsonSafety,
+  normalizeRoomCode,
+  stripControlChars,
+  validateChatText,
+  validateDisplayName,
+} from './validators.ts';
+import { DEFAULT_TRACK_ID, isValidTrackId } from './trackRegistry.ts';
+
+/**
+ * Canonical protocol error codes returned in `sys:error` payloads.
+ */
+export const ProtocolErrorCodeSchema = z.enum([
+  'bad_frame',
+  'bad_version',
+  'payload_too_large',
+  'unsupported_type',
+  'invalid_input',
+  'unauthorized',
+  'not_in_room',
+  'room_not_found',
+  'room_full',
+  'room_banned',
+  'voice_capacity_exceeded',
+  'rate_limited',
+  'locked_out',
+  'server_busy',
+  'too_many_connections',
+]);
+
+export type ProtocolErrorCode = z.infer<typeof ProtocolErrorCodeSchema>;
+
+/**
+ * Avatar & Game Rules Schemas (P1).
+ */
+export const AvatarConfigSchema = z
+  .object({
+    tone: z.number().int().min(0).max(15),
+    eyes: z.number().int().min(0).max(15),
+    mouth: z.number().int().min(0).max(15),
+    accessory: z.number().int().min(0).max(15),
+  })
+  .strict();
+
+export type AvatarConfig = z.infer<typeof AvatarConfigSchema>;
+
+export const StudioGameIdSchema = z.enum(['sketch', 'track']);
+export type StudioGameId = z.infer<typeof StudioGameIdSchema>;
+
+export const SketchModeSchema = z.enum([
+  'CLASSIC',
+  'HIDDEN',
+  'COMBO',
+  'BLIND_INK',
+  'SPEED_BLITZ',
+]);
+export type SketchMode = z.infer<typeof SketchModeSchema>;
+
+export const CustomWordsModeSchema = z.enum(['OFF', 'MIX', 'CUSTOM_ONLY']);
+export type CustomWordsMode = z.infer<typeof CustomWordsModeSchema>;
+
+export const SketchRulesSchema = z
+  .object({
+    rounds: z.number().int().min(1).max(10),
+    drawTimeSec: z.number().int().min(15).max(240),
+    mode: SketchModeSchema,
+    customWordsMode: CustomWordsModeSchema,
+    customWords: z.array(z.string().min(1).max(20)).max(60),
+    maxPlayers: z.number().int().min(SKETCH_MIN_PLAYERS).max(SKETCH_MAX_PLAYERS),
+  })
+  .strict();
+
+export type SketchRules = z.infer<typeof SketchRulesSchema>;
+
+export const TrackMultiplayerModeSchema = z.enum([
+  'TIME_ATTACK_LIVE',
+  'GRAND_PRIX_CUP',
+  'KNOCKOUT',
+]);
+export type TrackMultiplayerMode = z.infer<typeof TrackMultiplayerModeSchema>;
+
+export const TrackRulesSchema = z
+  .object({
+    mode: TrackMultiplayerModeSchema,
+    trackId: z
+      .string()
+      .min(1)
+      .max(64)
+      .refine((id) => isValidTrackId(id), {
+        message: 'Unknown official trackId.',
+      }),
+    sessionMinutes: z.union([z.literal(3), z.literal(5)]),
+    laps: z.number().int().min(1).max(10),
+    maxPlayers: z.number().int().min(TRACK_MIN_PLAYERS).max(TRACK_MAX_PLAYERS),
+  })
+  .strict();
+
+export type TrackRules = z.infer<typeof TrackRulesSchema>;
+
+export const DEFAULT_SKETCH_RULES: SketchRules = {
+  rounds: 3,
+  drawTimeSec: 80,
+  mode: 'CLASSIC',
+  customWordsMode: 'OFF',
+  customWords: [],
+  maxPlayers: 8,
+};
+
+export const DEFAULT_TRACK_RULES: TrackRules = {
+  mode: 'TIME_ATTACK_LIVE',
+  trackId: DEFAULT_TRACK_ID,
+  sessionMinutes: 3,
+  laps: 3,
+  maxPlayers: 8,
+};
+
+/**
+ * Client -> Server message schemas (strictly versioned v: 1).
+ */
+export const SessionHelloMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('session:hello'),
+    playerId: z.string().min(8).max(64),
+    sessionToken: z.string().min(16).max(128).optional(),
+    displayName: z.string().min(1).max(32),
+    avatar: AvatarConfigSchema.optional(),
+  })
+  .strict();
+
+export const ProfileUpdateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('profile:update'),
+    displayName: z.string().min(1).max(32),
+    avatar: AvatarConfigSchema,
+  })
+  .strict();
+
+export const RoomCreateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:create'),
+    displayName: z.string().min(1).max(32).optional(),
+    avatar: AvatarConfigSchema.optional(),
+    game: StudioGameIdSchema.optional(),
+  })
+  .strict();
+
+export const RoomJoinMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:join'),
+    roomCode: z.string().min(1).max(16),
+    displayName: z.string().min(1).max(32).optional(),
+    avatar: AvatarConfigSchema.optional(),
+    sessionToken: z.string().min(1).max(128).optional(),
+  })
+  .strict();
+
+export const RoomQuickPlayMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:quickplay'),
+    displayName: z.string().min(1).max(32).optional(),
+    avatar: AvatarConfigSchema.optional(),
+    game: StudioGameIdSchema.optional(),
+  })
+  .strict();
+
+export const RoomLeaveMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:leave'),
+  })
+  .strict();
+
+export const LobbyReadyMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('lobby:ready'),
+    ready: z.boolean(),
+  })
+  .strict();
+
+export const LobbyGameMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('lobby:game'),
+    game: StudioGameIdSchema,
+  })
+  .strict();
+
+export const LobbyRulesMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('lobby:rules'),
+    sketchRules: SketchRulesSchema.partial().optional(),
+    trackRules: TrackRulesSchema.partial().optional(),
+  })
+  .strict();
+
+export const LobbyStartMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('lobby:start'),
+    action: z.enum(['start', 'cancel']),
+  })
+  .strict();
+
+export const LobbyModerateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('lobby:moderate'),
+    action: z.enum(['kick', 'ban', 'promote', 'votekick']),
+    targetPlayerId: z.string().min(1).max(64),
+  })
+  .strict();
+
+export const VoiceSignalTypeSchema = z.enum([
+  'join',
+  'leave',
+  'speaking',
+  'offer',
+  'answer',
+  'ice',
+]);
+export type VoiceSignalType = z.infer<typeof VoiceSignalTypeSchema>;
+
+export const IceCandidatePayloadSchema = z
+  .object({
+    candidate: z.string().max(2048),
+    sdpMid: z.string().max(128).nullable().optional(),
+    sdpMLineIndex: z.number().int().min(0).max(32).nullable().optional(),
+  })
+  .strict();
+
+export const VoiceSignalMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('voice:signal'),
+    signalType: VoiceSignalTypeSchema,
+    targetPlayerId: z.string().min(1).max(64).optional(),
+    speaking: z.boolean().optional(),
+    sdp: z.string().max(12288).optional(),
+    candidate: IceCandidatePayloadSchema.optional(),
+  })
+  .strict();
+
+export const ChatSendMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('chat:send'),
+    text: z.string(),
+    clientMsgId: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export const SysPingMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sys:ping'),
+    clientTimeMs: z.number().finite(),
+    seq: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const ClientMessageSchema = z.discriminatedUnion('t', [
+  SessionHelloMessageSchema,
+  ProfileUpdateMessageSchema,
+  RoomCreateMessageSchema,
+  RoomJoinMessageSchema,
+  RoomQuickPlayMessageSchema,
+  RoomLeaveMessageSchema,
+  LobbyReadyMessageSchema,
+  LobbyGameMessageSchema,
+  LobbyRulesMessageSchema,
+  LobbyStartMessageSchema,
+  LobbyModerateMessageSchema,
+  VoiceSignalMessageSchema,
+  ChatSendMessageSchema,
+  SysPingMessageSchema,
+]);
+
+export type SessionHelloMessage = z.infer<typeof SessionHelloMessageSchema>;
+export type ProfileUpdateMessage = z.infer<typeof ProfileUpdateMessageSchema>;
+export type RoomCreateMessage = z.infer<typeof RoomCreateMessageSchema>;
+export type RoomJoinMessage = z.infer<typeof RoomJoinMessageSchema>;
+export type RoomQuickPlayMessage = z.infer<typeof RoomQuickPlayMessageSchema>;
+export type RoomLeaveMessage = z.infer<typeof RoomLeaveMessageSchema>;
+export type LobbyReadyMessage = z.infer<typeof LobbyReadyMessageSchema>;
+export type LobbyGameMessage = z.infer<typeof LobbyGameMessageSchema>;
+export type LobbyRulesMessage = z.infer<typeof LobbyRulesMessageSchema>;
+export type LobbyStartMessage = z.infer<typeof LobbyStartMessageSchema>;
+export type LobbyModerateMessage = z.infer<typeof LobbyModerateMessageSchema>;
+export type VoiceSignalMessage = z.infer<typeof VoiceSignalMessageSchema>;
+export type ChatSendMessage = z.infer<typeof ChatSendMessageSchema>;
+export type SysPingMessage = z.infer<typeof SysPingMessageSchema>;
+export type ClientMessage = z.infer<typeof ClientMessageSchema>;
+
+/**
+ * Server -> Client message schemas (v: 1).
+ */
+export const PublicPlayerSchema = z
+  .object({
+    playerId: z.string(),
+    displayName: z.string(),
+    avatar: AvatarConfigSchema,
+    playerIdx: z.number().int().min(0).max(255),
+    isHost: z.boolean(),
+    ready: z.boolean(),
+    voiceJoined: z.boolean(),
+    voiceSpeaking: z.boolean(),
+    isSpectator: z.boolean(),
+    connected: z.boolean(),
+    inGracePeriod: z.boolean(),
+    joinedAtMs: z.number().int(),
+  })
+  .strict();
+
+export type PublicPlayer = z.infer<typeof PublicPlayerSchema>;
+
+export const ActiveVotekickSchema = z
+  .object({
+    targetPlayerId: z.string(),
+    voterIds: z.array(z.string()),
+    requiredVotes: z.number().int().positive(),
+    endsAtMs: z.number(),
+  })
+  .strict();
+
+export type ActiveVotekick = z.infer<typeof ActiveVotekickSchema>;
+
+export const ChatEntrySchema = z
+  .object({
+    id: z.string(),
+    roomCode: z.string(),
+    playerId: z.string(),
+    displayName: z.string(),
+    text: z.string(),
+    serverTimeMs: z.number(),
+    system: z.boolean().optional(),
+  })
+  .strict();
+
+export type ChatEntry = z.infer<typeof ChatEntrySchema>;
+
+export const RoomPhaseSchema = z.enum(['LOBBY', 'COUNTDOWN', 'IN_GAME']);
+export type RoomPhase = z.infer<typeof RoomPhaseSchema>;
+
+export const RoomSnapshotSchema = z
+  .object({
+    roomCode: z.string(),
+    hostId: z.string(),
+    stateSeq: z.number().int().positive(),
+    serverTimeMs: z.number(),
+    selectedGame: StudioGameIdSchema,
+    phase: RoomPhaseSchema,
+    countdownEndsAtMs: z.number().nullable(),
+    sketchRules: SketchRulesSchema,
+    trackRules: TrackRulesSchema,
+    activeVotekicks: z.array(ActiveVotekickSchema),
+    voiceLockedByCapacity: z.boolean(),
+    players: z.array(PublicPlayerSchema),
+    chatHistory: z.array(ChatEntrySchema),
+  })
+  .strict();
+
+export type RoomSnapshot = z.infer<typeof RoomSnapshotSchema>;
+
+export const SessionWelcomeMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('session:welcome'),
+    playerId: z.string(),
+    sessionToken: z.string(),
+    displayName: z.string(),
+    avatar: AvatarConfigSchema,
+    serverTimeMs: z.number(),
+    wsMaxPayload: z.number().int(),
+  })
+  .strict();
+
+export const RoomStateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:state'),
+    room: RoomSnapshotSchema,
+    reclaimedSeat: z.boolean().optional(),
+  })
+  .strict();
+
+export const RoomLeftMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:left'),
+    roomCode: z.string(),
+    reason: z.string(),
+  })
+  .strict();
+
+export const RoomKickedMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('room:kicked'),
+    roomCode: z.string(),
+    reason: z.enum(['kicked', 'banned', 'votekicked']),
+    message: z.string(),
+  })
+  .strict();
+
+export const VoiceSignalServerMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('voice:signal'),
+    fromPlayerId: z.string(),
+    targetPlayerId: z.string().optional(),
+    signalType: VoiceSignalTypeSchema,
+    speaking: z.boolean().optional(),
+    sdp: z.string().optional(),
+    candidate: IceCandidatePayloadSchema.optional(),
+  })
+  .strict();
+
+export const ChatBroadcastMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('chat:message'),
+    message: ChatEntrySchema,
+  })
+  .strict();
+
+export const SysPongMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sys:pong'),
+    clientTimeMs: z.number(),
+    serverTimeMs: z.number(),
+    seq: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const SysErrorMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sys:error'),
+    code: ProtocolErrorCodeSchema,
+    message: z.string(),
+    refType: z.string().optional(),
+  })
+  .strict();
+
+export const ServerMessageSchema = z.discriminatedUnion('t', [
+  SessionWelcomeMessageSchema,
+  RoomStateMessageSchema,
+  RoomLeftMessageSchema,
+  RoomKickedMessageSchema,
+  VoiceSignalServerMessageSchema,
+  ChatBroadcastMessageSchema,
+  SysPongMessageSchema,
+  SysErrorMessageSchema,
+]);
+
+export type SessionWelcomeMessage = z.infer<typeof SessionWelcomeMessageSchema>;
+export type RoomStateMessage = z.infer<typeof RoomStateMessageSchema>;
+export type RoomLeftMessage = z.infer<typeof RoomLeftMessageSchema>;
+export type RoomKickedMessage = z.infer<typeof RoomKickedMessageSchema>;
+export type VoiceSignalServerMessage = z.infer<
+  typeof VoiceSignalServerMessageSchema
+>;
+export type ChatBroadcastMessage = z.infer<typeof ChatBroadcastMessageSchema>;
+export type SysPongMessage = z.infer<typeof SysPongMessageSchema>;
+export type SysErrorMessage = z.infer<typeof SysErrorMessageSchema>;
+export type ServerMessage = z.infer<typeof ServerMessageSchema>;
+
+/**
+ * Result of parsing an inbound client text frame through the untrusted JSON pipeline.
+ */
+export type InboundParseResult =
+  | {
+      readonly ok: true;
+      readonly message: ClientMessage;
+      readonly byteLength: number;
+    }
+  | {
+      readonly ok: false;
+      readonly code: ProtocolErrorCode;
+      readonly reason: string;
+      readonly closeCode?: number;
+      readonly refType?: string;
+    };
+
+const utf8Encoder = new TextEncoder();
+
+export function getUtf8ByteLength(rawText: string): number {
+  return utf8Encoder.encode(rawText).byteLength;
+}
+
+/**
+ * Untrusted JSON Pipeline:
+ * 1. Check transport ceiling (`wsMaxPayload`, default 32 KB).
+ * 2. Parse JSON in try/catch.
+ * 3. Enforce max nesting depth (8) & block dangerous own keys (`__proto__`, `constructor`, `prototype`).
+ * 4. Verify envelope `v` (returning `bad_version` + close 4001 on version mismatch) and `t`.
+ * 5. Enforce per-type byte cap and active phase status from `MESSAGE_TYPE_CAPS`.
+ * 6. Validate through strict Zod schema + domain validators (`validateDisplayName`, `validateChatText`, `normalizeRoomCode`).
+ */
+export function parseInboundClientJson(
+  rawText: string,
+  wsMaxPayload: number = DEFAULT_WS_MAX_PAYLOAD
+): InboundParseResult {
+  const byteLength = getUtf8ByteLength(rawText);
+
+  if (byteLength > wsMaxPayload) {
+    return {
+      ok: false,
+      code: 'payload_too_large',
+      reason: `Frame size ${byteLength} B exceeds maximum transport payload of ${wsMaxPayload} B.`,
+      closeCode: 1009,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Malformed JSON frame.',
+    };
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Envelope must be a JSON object.',
+    };
+  }
+
+  const safetyCheck = inspectJsonSafety(parsed, MAX_JSON_NESTING_DEPTH);
+  if (!safetyCheck.ok) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: safetyCheck.reason,
+    };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const version = record['v'];
+  const msgType = typeof record['t'] === 'string' ? record['t'] : undefined;
+
+  if (version !== PROTOCOL_VERSION) {
+    return {
+      ok: false,
+      code: 'bad_version',
+      reason: `Unsupported protocol version "${String(version)}". Expected v=${PROTOCOL_VERSION}.`,
+      closeCode: 4001,
+      refType: msgType,
+    };
+  }
+
+  if (!msgType) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Missing message type field "t".',
+    };
+  }
+
+  const capEntry = MESSAGE_TYPE_CAPS[msgType];
+  if (!capEntry) {
+    if (byteLength > DEFAULT_JSON_MESSAGE_CAP) {
+      return {
+        ok: false,
+        code: 'payload_too_large',
+        reason: `Frame exceeds default ${DEFAULT_JSON_MESSAGE_CAP} B cap.`,
+        refType: msgType,
+      };
+    }
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Unknown message type "${msgType}".`,
+      refType: msgType,
+    };
+  }
+
+  if (!capEntry.enabledInP0) {
+    return {
+      ok: false,
+      code: 'unsupported_type',
+      reason: `Message type "${msgType}" is reserved for phase ${capEntry.phase} and disabled in current phase.`,
+      refType: msgType,
+    };
+  }
+
+  if (byteLength > capEntry.maxBytes) {
+    return {
+      ok: false,
+      code: 'payload_too_large',
+      reason: `Message "${msgType}" size ${byteLength} B exceeds cap of ${capEntry.maxBytes} B.`,
+      refType: msgType,
+    };
+  }
+
+  const zodResult = ClientMessageSchema.safeParse(parsed);
+  if (!zodResult.success) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: zodResult.error.issues[0]?.message ?? 'Invalid message schema.',
+      refType: msgType,
+    };
+  }
+
+  const msg = zodResult.data;
+
+  if (msg.t === 'session:hello' || msg.t === 'profile:update') {
+    const nameCheck = validateDisplayName(msg.displayName);
+    if (!nameCheck.ok) {
+      return {
+        ok: false,
+        code: 'invalid_input',
+        reason: nameCheck.reason,
+        refType: msg.t,
+      };
+    }
+    return {
+      ok: true,
+      byteLength,
+      message: {
+        ...msg,
+        displayName: nameCheck.value,
+      },
+    };
+  }
+
+  if (msg.t === 'room:create' || msg.t === 'room:quickplay') {
+    if (msg.displayName !== undefined) {
+      const nameCheck = validateDisplayName(msg.displayName);
+      if (!nameCheck.ok) {
+        return {
+          ok: false,
+          code: 'invalid_input',
+          reason: nameCheck.reason,
+          refType: msg.t,
+        };
+      }
+      return {
+        ok: true,
+        byteLength,
+        message: {
+          ...msg,
+          displayName: nameCheck.value,
+        },
+      };
+    }
+    return { ok: true, byteLength, message: msg };
+  }
+
+  if (msg.t === 'room:join') {
+    const codeCheck = normalizeRoomCode(msg.roomCode);
+    if (!codeCheck.ok) {
+      return {
+        ok: false,
+        code: 'invalid_input',
+        reason: codeCheck.reason,
+        refType: msg.t,
+      };
+    }
+    let cleanName: string | undefined;
+    if (msg.displayName !== undefined) {
+      const nameCheck = validateDisplayName(msg.displayName);
+      if (!nameCheck.ok) {
+        return {
+          ok: false,
+          code: 'invalid_input',
+          reason: nameCheck.reason,
+          refType: msg.t,
+        };
+      }
+      cleanName = nameCheck.value;
+    }
+    return {
+      ok: true,
+      byteLength,
+      message: {
+        ...msg,
+        roomCode: codeCheck.value,
+        ...(cleanName !== undefined ? { displayName: cleanName } : {}),
+      },
+    };
+  }
+
+  if (msg.t === 'lobby:rules' && msg.sketchRules?.customWords) {
+    const sanitizedWords: string[] = [];
+    for (const rawWord of msg.sketchRules.customWords) {
+      const cleaned = stripControlChars(rawWord);
+      if (cleaned.length >= 1 && cleaned.length <= 20) {
+        sanitizedWords.push(cleaned);
+      }
+    }
+    return {
+      ok: true,
+      byteLength,
+      message: {
+        ...msg,
+        sketchRules: {
+          ...msg.sketchRules,
+          customWords: sanitizedWords,
+        },
+      },
+    };
+  }
+
+  if (msg.t === 'chat:send') {
+    const chatCheck = validateChatText(msg.text);
+    if (!chatCheck.ok) {
+      return {
+        ok: false,
+        code: 'invalid_input',
+        reason: chatCheck.reason,
+        refType: msg.t,
+      };
+    }
+    return {
+      ok: true,
+      byteLength,
+      message: {
+        ...msg,
+        text: chatCheck.value,
+      },
+    };
+  }
+
+  return { ok: true, byteLength, message: msg };
+}
+
+/**
+ * Wrap-aware 16-bit unsigned ordering helper.
+ * Returns true if `next` is strictly newer than `prev` in modulo-65536 arithmetic:
+ * 1 <= ((next - prev) & 0xFFFF) <= 32767
+ */
+export function isU16Newer(next: number, prev: number): boolean {
+  const diff = (next - prev) & 0xffff;
+  return diff >= 1 && diff <= 32767;
+}
+
+export function isU16NewerOrEqual(next: number, prev: number): boolean {
+  const diff = (next - prev) & 0xffff;
+  return diff >= 0 && diff <= 32767;
+}
+
+export interface CarTransformFrame {
+  readonly playerIdx: number;
+  readonly seq: number;
+  readonly timestamp: number;
+  readonly position: readonly [number, number, number];
+  readonly quaternion: readonly [number, number, number, number];
+  readonly speedMetersPerSec: number;
+  readonly checkpoint: number;
+  readonly lap: number;
+  readonly steer: number;
+  readonly throttle: number;
+  readonly brakeInput: number;
+  readonly flags: {
+    readonly braking: boolean;
+    readonly boosting: boolean;
+    readonly drifting: boolean;
+    readonly airborne: boolean;
+  };
+}
+
+export type BinaryDecodeOutcome =
+  | { readonly ok: true; readonly frame: CarTransformFrame }
+  | { readonly ok: false; readonly code: ProtocolErrorCode; readonly reason: string };
+
+export function encodeCarTransformFrame(frame: CarTransformFrame): Uint8Array {
+  const buffer = new ArrayBuffer(BINARY_CAR_FRAME_BYTES);
+  const view = new DataView(buffer);
+
+  let [qx, qy, qz, qw] = frame.quaternion;
+  const norm = Math.hypot(qx, qy, qz, qw);
+  if (norm > 1e-8) {
+    qx /= norm;
+    qy /= norm;
+    qz /= norm;
+    qw /= norm;
+  } else {
+    qx = 0;
+    qy = 0;
+    qz = 0;
+    qw = 1;
+  }
+
+  const comps = [qx, qy, qz, qw];
+  let largestIdx = 0;
+  let largestAbs = Math.abs(comps[0]);
+  for (let i = 1; i < 4; i++) {
+    const a = Math.abs(comps[i]);
+    if (a > largestAbs) {
+      largestAbs = a;
+      largestIdx = i;
+    }
+  }
+
+  const sign = comps[largestIdx] < 0 ? -1 : 1;
+  const kept: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    if (i !== largestIdx) {
+      kept.push(comps[i] * sign);
+    }
+  }
+
+  let flagsByte = largestIdx & 0x03;
+  if (frame.flags.braking) flagsByte |= 1 << 2;
+  if (frame.flags.boosting) flagsByte |= 1 << 3;
+  if (frame.flags.drifting) flagsByte |= 1 << 4;
+  if (frame.flags.airborne) flagsByte |= 1 << 5;
+
+  view.setUint8(0, BINARY_OPCODE_CAR_TRANSFORM);
+  view.setUint8(1, frame.playerIdx & 0xff);
+  view.setUint8(2, flagsByte);
+  view.setUint8(3, 0);
+  view.setUint16(4, frame.seq & 0xffff, true);
+  view.setUint16(6, frame.timestamp & 0xffff, true);
+
+  view.setFloat32(8, frame.position[0], true);
+  view.setFloat32(12, frame.position[1], true);
+  view.setFloat32(16, frame.position[2], true);
+
+  for (let i = 0; i < 3; i++) {
+    const quantized = Math.max(
+      -32767,
+      Math.min(32767, Math.round(kept[i] * QUAT_SMALLEST_THREE_SCALE))
+    );
+    view.setInt16(20 + i * 2, quantized, true);
+  }
+
+  const speedCentimetersPerSec = Math.max(
+    0,
+    Math.min(65535, Math.round(frame.speedMetersPerSec * 100))
+  );
+  view.setUint16(26, speedCentimetersPerSec, true);
+  view.setUint8(28, frame.checkpoint & 0xff);
+  view.setUint8(29, frame.lap & 0xff);
+
+  const steerClamped = Math.max(-1, Math.min(1, frame.steer));
+  view.setInt8(30, Math.round(steerClamped * 127));
+
+  const throttleNibble = Math.max(0, Math.min(15, Math.round(frame.throttle * 15)));
+  const brakeNibble = Math.max(0, Math.min(15, Math.round(frame.brakeInput * 15)));
+  view.setUint8(31, ((throttleNibble & 0x0f) << 4) | (brakeNibble & 0x0f));
+
+  return new Uint8Array(buffer);
+}
+
+export function decodeCarTransformFrame(bytes: Uint8Array | ArrayBuffer): BinaryDecodeOutcome {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (u8.byteLength < 1) {
+    return { ok: false, code: 'bad_frame', reason: 'Empty binary frame.' };
+  }
+
+  const opcode = u8[0];
+  if (opcode !== BINARY_OPCODE_CAR_TRANSFORM) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Unknown binary opcode 0x${opcode.toString(16).padStart(2, '0')}.`,
+    };
+  }
+
+  if (u8.byteLength !== BINARY_CAR_FRAME_BYTES) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Binary car frame must be exactly ${BINARY_CAR_FRAME_BYTES} bytes (got ${u8.byteLength}).`,
+    };
+  }
+
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const playerIdx = view.getUint8(1);
+  const flagsByte = view.getUint8(2);
+  const reserved = view.getUint8(3);
+
+  if ((flagsByte & 0xc0) !== 0 || reserved !== 0) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Non-zero reserved bits in binary car frame header.',
+    };
+  }
+
+  const seq = view.getUint16(4, true);
+  const timestamp = view.getUint16(6, true);
+
+  const px = view.getFloat32(8, true);
+  const py = view.getFloat32(12, true);
+  const pz = view.getFloat32(16, true);
+
+  if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Non-finite position coordinates in binary car frame.',
+    };
+  }
+
+  if (
+    px < CAR_WORLD_BOUNDS.minX ||
+    px > CAR_WORLD_BOUNDS.maxX ||
+    py < CAR_WORLD_BOUNDS.minY ||
+    py > CAR_WORLD_BOUNDS.maxY ||
+    pz < CAR_WORLD_BOUNDS.minZ ||
+    pz > CAR_WORLD_BOUNDS.maxZ
+  ) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Position coordinates out of world bounds.',
+    };
+  }
+
+  const c0 = view.getInt16(20, true) / QUAT_SMALLEST_THREE_SCALE;
+  const c1 = view.getInt16(22, true) / QUAT_SMALLEST_THREE_SCALE;
+  const c2 = view.getInt16(24, true) / QUAT_SMALLEST_THREE_SCALE;
+
+  const sumSq = c0 * c0 + c1 * c1 + c2 * c2;
+  if (!Number.isFinite(sumSq) || sumSq > QUAT_MAX_SQUARED_NORM) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Quaternion kept components squared norm ${sumSq.toFixed(5)} exceeds ceiling ${QUAT_MAX_SQUARED_NORM}.`,
+    };
+  }
+
+  const droppedIdx = flagsByte & 0x03;
+  const droppedVal = Math.sqrt(Math.max(0, 1 - sumSq));
+  const rawQuat: [number, number, number, number] = [0, 0, 0, 0];
+  let keptCursor = 0;
+  const keptVals = [c0, c1, c2];
+  for (let i = 0; i < 4; i++) {
+    if (i === droppedIdx) {
+      rawQuat[i] = droppedVal;
+    } else {
+      rawQuat[i] = keptVals[keptCursor++];
+    }
+  }
+
+  const totalLen = Math.hypot(rawQuat[0], rawQuat[1], rawQuat[2], rawQuat[3]);
+  const quat: [number, number, number, number] =
+    totalLen > 1e-8
+      ? [
+          rawQuat[0] / totalLen,
+          rawQuat[1] / totalLen,
+          rawQuat[2] / totalLen,
+          rawQuat[3] / totalLen,
+        ]
+      : [0, 0, 0, 1];
+
+  const speedMetersPerSec = view.getUint16(26, true) / 100;
+  const checkpoint = view.getUint8(28);
+  const lap = view.getUint8(29);
+  const steerRaw = view.getInt8(30);
+  const steer = Math.max(-1, Math.min(1, steerRaw / 127));
+  const tb = view.getUint8(31);
+  const throttle = ((tb >> 4) & 0x0f) / 15;
+  const brakeInput = (tb & 0x0f) / 15;
+
+  return {
+    ok: true,
+    frame: {
+      playerIdx,
+      seq,
+      timestamp,
+      position: [px, py, pz],
+      quaternion: quat,
+      speedMetersPerSec,
+      checkpoint,
+      lap,
+      steer,
+      throttle,
+      brakeInput,
+      flags: {
+        braking: (flagsByte & (1 << 2)) !== 0,
+        boosting: (flagsByte & (1 << 3)) !== 0,
+        drifting: (flagsByte & (1 << 4)) !== 0,
+        airborne: (flagsByte & (1 << 5)) !== 0,
+      },
+    },
+  };
+}
+
+export function rewriteCarFramePlayerIdx(
+  rawFrame: Uint8Array,
+  authoritativePlayerIdx: number
+): Uint8Array {
+  const copy = new Uint8Array(rawFrame.byteLength);
+  copy.set(rawFrame);
+  copy[1] = authoritativePlayerIdx & 0xff;
+  return copy;
+}

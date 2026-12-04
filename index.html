@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Studio Arcade</title>
+    <meta name="description" content="Real-time multiplayer game studio with WebSocket room orchestration, binary transform framing, and Studio Glass workbench." />
+    <meta property="og:title" content="Studio Arcade" />
+    <meta property="og:description" content="Real-time multiplayer game studio with WebSocket room orchestration, binary transform framing, and Studio Glass workbench." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('studio-arcade:theme') || 'light';
+          var resolved = stored;
+          if (stored === 'auto') {
+            resolved = window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+          }
+          if (resolved !== 'dark' && resolved !== 'light') {
+            resolved = 'light';
+          }
+          document.documentElement.setAttribute('data-theme', resolved);
+          document.documentElement.style.colorScheme = resolved;
+        } catch (e) {
+          document.documentElement.setAttribute('data-theme', 'light');
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

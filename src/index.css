@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+[data-theme="light"] {
+  --studio-canvas: #F5F5F7;
+  --studio-surface: #FFFFFF;
+  --studio-secondary: #E8E8ED;
+  --studio-tertiary: #DCDCE2;
+  --studio-ink: #1D1D1F;
+  --studio-ink-2: #6E6E73;
+  --studio-hairline: rgba(60, 60, 67, 0.12);
+  --studio-glass: rgba(255, 255, 255, 0.72);
+  --studio-primary-btn-bg: #1D1D1F;
+  --studio-primary-btn-fg: #FFFFFF;
+  --studio-blue: #007AFF;
+  --studio-success: #34C759;
+  --studio-warning: #FF9500;
+  --studio-danger: #FF3B30;
+}
+
+[data-theme="dark"] {
+  --studio-canvas: #000000;
+  --studio-surface: #1C1C1E;
+  --studio-secondary: #2C2C2E;
+  --studio-tertiary: #3A3A3C;
+  --studio-ink: #F5F5F7;
+  --studio-ink-2: #8E8E93;
+  --studio-hairline: rgba(255, 255, 255, 0.12);
+  --studio-glass: rgba(28, 28, 30, 0.72);
+  --studio-primary-btn-bg: #FFFFFF;
+  --studio-primary-btn-fg: #000000;
+  --studio-blue: #0A84FF;
+  --studio-success: #30D158;
+  --studio-warning: #FF9F0A;
+  --studio-danger: #FF453A;
+}
+
+@layer base {
+  html {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', Inter, system-ui, sans-serif;
+    background-color: var(--studio-canvas);
+    color: var(--studio-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--studio-canvas);
+    color: var(--studio-ink);
+  }
+}
+
+.studio-glass {
+  background-color: var(--studio-glass);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+    scroll-behavior: auto !important;
+  }
+}

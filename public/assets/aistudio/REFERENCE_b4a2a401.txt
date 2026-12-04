@@ -1,0 +1,247 @@
+# STUDIO ARCADE — MASTER ENGINEERING, DESIGN & GAME-FEEL SPECIFICATION
+
+## 0. Role, Mission & Non-Negotiables
+You are a Principal Full-Stack Systems Engineer, Vehicle Physics Specialist, Technical Artist, Game Designer, and Motion Designer shipping **Studio Arcade**: a flagship browser multiplayer game studio built with **React + TypeScript + Vite + Tailwind CSS**, a **Node/TypeScript WebSocket server (`server.ts`)**, **Firebase** (with seamless offline fallback), **WebRTC spatial/mesh voice**, **Three.js + Rapier3D**, and **procedural Web Audio**.
+
+Studio Arcade hosts three games under one unified roof:
+1. **Sketch** — Procreate-grade real-time multiplayer drawing & guessing.
+2. **Track** — 120 Hz architectural 3D arcade time-trial racing, live multiplayer, 3D track editor, and photo-studio garage.
+3. **TFI** — Existing game in the repo (preserved intact).
+
+**The Quality Bar:** An Apple Design Award finalist meets TrackMania/PolyTrack-level kinetic flow and Procreate-level tactile precision. Calm, tactile, instant, and ruthlessly fair. Success is measured by feel: every tap answers within 100 ms, every animation carries physical intent, nothing stutters, every track flows like a sculpted rollercoaster, and nothing can be cheated.
+
+### Hard Non-Negotiables
+1. **Everything works end-to-end.** Zero stubs, zero `TODO`s, zero mock data, zero `any` types, zero commented-out dead code. A feature that is not reachable from the UI and verified by an automated test or real run is not done.
+2. **Gates before progress.** After every phase, `npm run typecheck`, `npm test`, and `npm run build` MUST pass with zero errors, and a smoke run MUST show zero console errors or unhandled warnings. Fix every failure before advancing.
+3. **Preserve `src/games/tfi/*` byte-for-byte.** Never modify or reformat any file inside `src/games/tfi/`. Only integrate a hub launcher card and wrap it in a resilient React Error Boundary.
+4. **Server-authoritative secrets & fairness.** Clients never receive hidden state (`secretWord`, word choices for non-drawers, session tokens, ban lists). All competitive timing, leaderboards, scoring, and room moderation are validated server-side.
+5. **Zero external runtime assets.** All 3D geometry, materials, skyboxes, textures, icons (`lucide-react`), avatars, and audio are 100% procedural or bundled SVG/code. Zero runtime CDN asset fetches except Firebase SDK and optional STUN/TURN.
+6. **Autonomous execution.** Do not pause to ask clarifying questions. Make the strongest engineering/design call, log the rationale in `docs/DECISIONS.md`, and keep building.
+7. **Radical honesty.** Never claim a feature works unless you executed and verified it. Record anything unverified, partial, or environment-blocked in `docs/STATUS.md`.
+8. **Dependencies (skip already installed):**
+   - Runtime: `three @types/three @dimforge/rapier3d-compat lucide-react idb pako @types/pako zod ws firebase firebase-admin`
+   - Dev: `vitest tsx @playwright/test`
+9. **Modern 3D & React Discipline:** Use Three.js ES module imports (`import * as THREE from 'three'`), `THREE.PCFShadowMap` (never deprecated `PCFSoftShadowMap`), and `performance.now()` fixed-step accumulators (never deprecated `THREE.Clock`). Never trigger React `setState` inside `requestAnimationFrame`, physics ticks, or high-frequency `pointermove` handlers.
+
+---
+
+## 1. Execution Workflow
+1. **Audit First:** Inspect `package.json`, `tsconfig*.json`, `vite.config.*`, `server.ts`, `firebase.ts`, and the full `src/` directory tree. Write `docs/AUDIT.md` documenting what exists, what will be reused, what will be refactored/replaced, and confirming `src/games/tfi/*` checksums/file list.
+2. **Strict Phased Delivery:** Execute Phases `P0` through `P11` strictly in order. Finish and verify each phase's gate before touching the next. If context/budget runs low, stop cleanly at a completed green gate and document exact remaining items in `docs/STATUS.md` rather than leaving half-wired code.
+3. **Definition of Done (applies to every feature):**
+   - Works cleanly with mouse, touch, keyboard (and gamepad where applicable).
+   - Implements explicit loading, empty, error, and disconnected/reconnecting states.
+   - Honors `prefers-reduced-motion`.
+   - Includes automated unit/integration tests for all non-trivial logic.
+   - Zero heap allocations inside per-frame loops (pre-allocated scratch vectors, quaternions, matrices, and object pools).
+4. **Clean Commits:** Commit at every completed gate with a concise, structured commit message (`feat(pX): ...`).
+
+---
+
+## 2. System Architecture (Decide Once, Enforce Everywhere)
+* **Directory Layout:**
+  - `server.ts` (HTTP/WS entry, `/healthz`, graceful shutdown) + `server/` (`rooms.ts`, `sketch.ts`, `track.ts`, `voiceSignal.ts`, `rateLimit.ts`, `firebaseAdmin.ts`, `antiCheat.ts`)
+  - `src/shared/` (`protocol.ts`, `constants.ts`, pure client+server modules: `scoring.ts`, `fuzzyMatch.ts`, `trkCodec.ts`, `validators.ts`)
+  - `src/ui/` (reusable Studio Glass design-system primitives)
+  - `src/components/`, `src/services/`, `src/data/`, `src/games/{sketch,track,tfi}/`
+* **Protocol (`src/shared/protocol.ts`):** Single versioned discriminated union (`v: 1`). Every inbound server message is parsed with `zod` and strictly size-capped (64 KB general; 32 KB Track import). Hot paths use compact keys (Sketch stroke packets) or binary `ArrayBuffer` frames (Track 28-byte packed car transforms). Malformed or oversized frames are dropped, counted per IP/connection, and never crash a room.
+* **Identity & Anti-Hijack:** Client persists a random `playerId` + server-issued cryptographic `sessionToken`. Reclaiming a disconnected seat requires both, preventing player impersonation by guessing an ID.
+* **Clocks & Deadlines:** NTP-style ping/pong exchange calculates client-server clock offset. All timers travel as absolute server timestamps (`endsAt`) and count down locally with zero 1 Hz server tick spam.
+* **Server Hardening:** In-memory room registry with isolated per-room state machines, WebSocket heartbeat (ping every 15 s, terminate dead peers at 30 s), backpressure shedding (skip non-critical transform/cursor frames when `ws.bufferedAmount` exceeds threshold), per-connection per-type sliding-window rate limits, strict `Origin` allow-list, room-code brute-force throttling, graceful `SIGTERM`/`SIGINT` shutdown, and `/healthz` reporting uptime, room counts, and memory.
+* **Firebase + Zero-Config Offline Mode:** Anonymous Auth + Firestore for profile, avatar, and preference sync. Leaderboards and ghosts are written exclusively by the server via `firebase-admin` (Firestore security rules: public read, `allow write: if false` for clients). If Firebase env vars are absent, the entire app runs seamlessly on IndexedDB/localStorage with a calm `Offline` pill—zero errors or crashes.
+* **Voice Chat (`voiceEngine.ts` + `voiceSignal.ts`):** WebRTC mesh supporting up to 8 peers (rooms > 8 disable voice with a clear, calm status notice). Signaling runs over the room WebSocket; STUN default + optional TURN via `.env`. Opus codec with echo cancellation, noise suppression, and AGC enabled. Speaking detection via `AnalyserNode` RMS with dual-threshold hysteresis; per-peer gain via `GainNode`. Explain mic usage cleanly in UI before triggering the browser prompt. Voice is strictly live—never recorded or persisted.
+* **Bundle & Code Splitting:** Initial hub bundle stays under **200 KB gzipped JS**. Three.js, Rapier WASM, Sketch, Track, and TFI are lazy-loaded via dynamic `import()` with a smooth determinate/indeterminate progress bar and one-click Retry on network failure.
+
+---
+
+## 3. Design System: "Studio Glass" (Apple HIG Discipline)
+* **Strict Visual Bans (Never Violate):**
+  - NO neon glows, NO cyberpunk purple/violet/cyan gradients, NO gradient text, NO floating decorative background blobs, NO edgy gaming fonts, and NO raw Unicode emojis as UI button icons (use crisp monochrome `lucide-react` icons at `strokeWidth={1.75}` everywhere).
+* **Color & Material Tokens (`src/index.css`):**
+  - **Light Mode (Default):** Canvas `#F5F5F7`, Elevated Surface `#FFFFFF`, Secondary `#E8E8ED`, Primary Ink `#1D1D1F`, Secondary Ink `#6E6E73`, Hairline `rgba(60, 60, 67, 0.12)`, Frosted Glass `rgba(255, 255, 255, 0.74)` + `backdrop-filter: blur(24px) saturate(180%)`.
+  - **Obsidian Dark Mode:** Canvas `#000000`, Elevated `#1C1C1E`, Tertiary `#2C2C2E`, Primary Ink `#F5F5F7`, Secondary Ink `#8E8E93`, Hairline `rgba(255, 255, 255, 0.12)`, Frosted Glass `rgba(28, 28, 30, 0.74)` + `backdrop-filter: blur(24px) saturate(180%)`.
+  - **Accents & Semantics:** Primary action pill is solid monochrome (`#1D1D1F` white text in Light / `#FFFFFF` black text in Dark). Focus rings & active controls use Apple Blue (`#007AFF` light / `#0A84FF` dark). Semantic states only: Success `#34C759`, Warning `#FF9F0A`, Danger `#FF3B30`.
+* **Layout, Type & Scale:** 4-pt spacing grid. Radii: controls `12px`, cards `22px`, game selector cards `26px`, drawing canvas sheet `20px`, modal sheets `28px`. Font stack: `-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', Inter, system-ui, sans-serif`; tight heading tracking (`-0.03em`); `font-variant-numeric: tabular-nums` on every timer, score, split, FPS counter, and speedometer. Never bundle Apple trademarks, logos, or SF font files.
+* **Zero-Flash Theme Switching:** Light default, 1-click Dark, optional Auto (`prefers-color-scheme`), persisted in `localStorage`. An inline `<script>` in `index.html` applies the theme class before first paint so dark mode never flashes white.
+* **Reusable Primitives (`src/ui/`):** Build once and reuse across all screens: `SegmentedControl` (smooth sliding pill), `Toggle` (iOS switch), `Sheet` (drag-to-dismiss on touch, focus trap, Escape close, safe-area aware), `Popover`, `GroupedList` (inset settings rows with hairline dividers), `Slider`, `Pill`, `Button` (`filled` / `tinted` / `plain`), `Toast`, `Avatar`, `Kbd`, `Skeleton`.
+* **Motion Language:** Spring physics expressed as CSS `linear()` curves generated by a lightweight `spring(stiffness, damping, mass)` helper (with graceful `cubic-bezier(0.22, 1, 0.36, 1)` fallback):
+  - `press`: 520/32/0.8 (~120 ms, paired with `active:scale-[0.97]`)
+  - `soft`: 300/30/1
+  - `sheet`: 260/28/1 (~380 ms)
+  - `island`: 380/26/1 (subtle lively overshoot)
+  - Durations: micro 120 ms, standard 240 ms, list stagger 24 ms. Animate **only** `transform` and `opacity`. Under `prefers-reduced-motion: reduce`: opacity crossfades only; disable shakes, confetti, parallax tilt, and autoplay time-lapses.
+* **Multisensory Feedback Stack:** Every meaningful interaction pairs visual confirmation + procedural Web Audio cue + feature-detected haptic pulse via `haptics.ts` (`navigator.vibrate` where supported; visuals and sound stand completely on their own on iOS Safari).
+* **Accessibility:** WCAG AA contrast minimum, crisp `:focus-visible` rings, ≥44 px touch targets, full ARIA roles/labels, polite `aria-live` announcer for game events (`"Maya solved the word"`, `"New personal best"`), and never rely on red/green color alone (pair split deltas with `▲`/`▼` symbols and text labels).
+* **Copy Voice:** Short, warm, calm, specific. Error messages explain what happened and the exact next action—never shouty, zero exclamation marks.
+
+---
+
+## 4. Phased Build Plan & Verification Gates
+
+### P0 — Foundation, Protocol & Server Core
+* Tooling scripts (`typecheck`, `test`, `build`, `dev`, `smoke`), `src/index.css` tokens, `src/ui/` primitive kit, `src/shared/protocol.ts` (Zod schemas + binary framing helpers), `server.ts` + `server/` room manager, per-type rate limiter, session token reconnect, heartbeat, backpressure handling, `/healthz`, `.env.example`, and initial `docs/AUDIT.md` + `docs/DECISIONS.md`.
+* **Gate P0:** Two browser tabs create/join a room and exchange live chat; sending a malformed or oversized WebSocket frame is cleanly rejected by Zod with zero server errors.
+
+### P1 — Studio Hub, Entry, Lobby, Dynamic Island & Audio Core
+* **Entry (`EntryScreen.tsx`):** Centered editorial layout. Tactile circular SVG avatar opens a clean customization Sheet (skin/body tone, eyes, mouth, accessory, Randomize; persisted locally and synced to Firebase when configured). Single-line sanitized name input (1–16 chars). Solid monochrome `Create Room` pill, `Quick-Play`, and 6-char room-code input using unambiguous alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no `0/O/1/I/L`), auto-uppercase, paste-friendly, with deep-link support (`/?room=CODE`).
+* **Game Selector (`GameSelector.tsx`):** App Store 'Today'-style editorial cards (`rounded-[26px]`) for Sketch, Track, and TFI featuring procedural minimalist artwork headers, live player counts, subtle hover lift, and pointer-driven parallax tilt capped at 3° (disabled under reduced motion).
+* **Lobby (`Lobby.tsx`):** Two-column split.
+  - *Left:* Streamer-safe invite URL blurred until hover/focus/tap; `Copy Link` & `Copy Code` buttons with smooth icon-to-checkmark morph; iOS-style grouped inset player list (avatar, Host badge, live voice-speaking ring, Ready toggle, Host Kick/Ban/Promote popover, Guest Votekick/Mute). Votekick requires a majority of other players within 20 s; bans lock out `playerId`.
+  - *Right:* iOS System Settings-style grouped rules panel dynamically switching between Sketch Host Rules (2–12 players) and Track Multiplayer Rules (2–8 players), rendered as a live read-only view for guests. Automatic host migration, 3-2-1 start countdown, late-join and spectator handling.
+* **Dynamic Island (`DynamicVoicePill.tsx` + `voiceEngine.ts`):** Matte-black `#0A0A0A` top-center pill with `1px rgba(255,255,255,0.12)` rim in both themes. States: idle (mic icon + 4-bar live waveform), connecting, permission-denied (tap to retry with guidance), expanded (speaker avatars, per-user volume slider/mute, Sketch Spoiler Shield, Push-to-Talk/Mute hotkey `V`, Disconnect). Document clearly in UI/docs that Spoiler Shield (muting solved players/drawer for unsolved guessers) is cooperative and client-enforced.
+* **Audio Core (`soundFx.ts`):** Resumes `AudioContext` on first user gesture; signal chain `master → DynamicsCompressorNode → destination` with separate persisted `master`, `engine`, `sfx`, and `ui` gain buses.
+* **Gate P1:** Live WebRTC voice transmits between two tabs; theme persists across reload with zero white flash; automated accessibility check (axe/Lighthouse rules) passes cleanly on the hub.
+
+### P2 — Sketch: Server-Authoritative Engine & Anti-Cheat
+* **State Machine:** `WAITING → WORD_SELECTION (15 s auto-pick) → DRAWING (15–240 s) → TURN_END (6 s) → GAME_OVER`, strictly driven by server `endsAt` deadlines.
+* **Single Sanitizer:** One `sanitizeStateFor(playerId)` builds every outgoing payload. `secretWord` and word options exist exclusively in payloads sent to `currentDrawerId`; everyone else receives masked underscores and word lengths. Unit-test every outgoing message type to assert zero secret leakage.
+* **Input & Op Guards:** Reject canvas ops from any non-drawer; validate normalized `[0, 1]` bounds and enforce strict ceilings (≤6,000 points/stroke, ≤600 strokes/turn, ≤2 MB ops/turn). Prevent double scoring via `hasGuessed`.
+* **Reconnect & Resiliency:** 30 s grace window preserves seat, score, solved flag, and turn, replaying current canvas state on rejoin. Drawer disconnects → immediate word reveal & next turn. All remaining guessers solve → immediate turn end. Host leaves → longest-standing peer promoted.
+* **Keyframe + Op Canvas Sync:** Drawing ops are authoritative; the drawer also uploads a compact keyframe (WebP with PNG fallback, ≤400 KB, skipped if exceeded) after each flood fill and every 20 s. Late joiners/reconnectors paint the latest keyframe and replay subsequent ops—eliminating replay lag and cross-browser flood-fill drift.
+* **Chat Pipeline:** Rate-limited (3 messages / 2 s), duplicate-spam filtered, profanity filter on names & chat, and strict **Solved Chat Isolation** (solved guessers + drawer chat privately in a `Solved Chat` channel; exact guesses are never leaked to public chat).
+* **Gate P2:** Headless 3-player WebSocket integration test plays a complete multi-round match, verifies zero secret leak in non-drawer frames, and proves mid-turn reconnect restores state accurately.
+
+### P3 — Sketch: Curated Word Engine, 5 Modes & Competitive Scoring
+* **Word Bank (`src/data/sketchWords.ts`):** 400+ unique drawable, inoffensive words (`≤20` chars) typed as `{ id, word, category, difficulty: 'easy'|'medium'|'hard', synonyms: string[] }`, ≥45 words per category (`Everyday`, `Animals`, `Food`, `Pop Culture`, `Gaming & Tech`, `Actions`, `Abstract`) plus a 40+ word `Cinema & TFI Crossover` pack. Automated test validates schema, length, category minimums, and global uniqueness. Per-room `usedWords` prevents repeats; host Custom Words support `Custom Only` or `Mix`.
+* **5 Modes:** `CLASSIC` (3 difficulty-tiered choices; progressive letter hints at 40% and 65% elapsed, never revealing >50% of letters), `HIDDEN` (zero underscores), `COMBO` (drawable two-word mashups e.g. `Pizza Astronaut`), `BLIND_INK` (drawer's ink fades to 10% after 2 s locally while guessers see full ink), `SPEED_BLITZ` (30 s rounds, ×1.5 score multiplier).
+* **Fuzzy Matcher (`fuzzyMatch.ts`):** NFKD normalization, strips accents/punctuation/case/extra spaces, handles simple plurals, matches synonyms. Damerau-Levenshtein distance ≤1 (for words ≥4 chars) or ≤2 (words ≥8 chars, counting adjacent transposition as 1 edit) triggers a private amber `Close guess` notice.
+* **Pure Scoring (`src/shared/scoring.ts`):**
+  - $\text{Guesser} = (100 + \text{round}(400 \times \frac{\text{timeLeft}}{\text{totalTime}})) \times \text{diffMult} + 75_{\text{firstSolve}} + \min(100, 25 \times \text{streak})$ where $\text{diffMult} \in \{1.0, 1.15, 1.35\}$ and `timeLeft` is clamped to `[0, totalTime]`.
+  - $\text{Drawer} = \text{round}(\text{avgGuesserPts} \times \frac{\text{solved}}{\text{totalGuessers}}) + 50_{\text{masterpiece if 100\% solve}}$ (`0` if nobody solves).
+  - `SPEED_BLITZ` applies `×1.5` to final turn points. Tie-breaker: total solves → fastest average solve time. Cover worked examples with unit tests.
+* **Gate P3:** Word pack, fuzzy matching, hint-reveal, and scoring unit test suites pass 100%.
+
+### P4 — Sketch: Procreate-Grade Canvas & iPadOS Freeform UI
+* **Drawing Engine (`canvasOps.ts`):** Locked `1200×900` internal buffer scaled via CSS; coordinates transmitted normalized `[0, 1]` rounded to 4 decimals. Pointer Events exclusively (`touch-action: none`), consuming `getCoalescedEvents()` when available, palm rejection (ignore touch while active pen detected), stylus pressure → width response curve, and velocity-based smoothing.
+* **Dual-Layer Non-Compounding Ink:** Active stroke renders at full alpha on a dedicated live stroke layer and composites once onto the committed layer at the selected opacity preset (`100% / 60% / 25%`) so overlapping strokes never blotch. Round caps/joins + quadratic midpoint interpolation (`quadraticCurveTo`). Local-first 0 ms rendering, 35 ms batched outbound packets, `requestAnimationFrame` remote playback, and **zero React re-renders during `pointermove`**.
+* **Pro Toolset:** Brush (size + 3 opacity presets), Eraser, Eyedropper, **Shape Snap** (hold still briefly at stroke end to snap cleanly into Line/Circle/Rect with a crisp haptic + audio tick), fast Scanline Flood Fill (transmit only `{ t: 'f', x, y, c }`, tolerance 32 with 1 px edge dilation to eliminate halo seams), Vertical Symmetry Mirror, 50-step server-synced Undo/Redo, Clear (with confirm), curated 24-color studio palette + recent colors + primary/secondary color swap (right-click or `X`). Hotkeys: `B E F I M [ ] Ctrl+Z/Y C`.
+* **5× Time-Lapse & Export:** Timestamped op recorder replays each drawing at `TURN_END` compressed to ~3 s (`speed = max(5, duration / 3)`), with one-click full-resolution `Save PNG`.
+* **iPadOS Freeform UI:** Pure-white `rounded-[20px]` canvas sheet with soft paper elevation on a neutral studio backdrop; floating frosted top pill (Round, flipping letter tiles, circular SVG timer ring transitioning neutral → amber at 20 s → red at 10 s with soft tick); floating frosted Pencil Dock for drawer; restrained translucent reaction bar for guessers; Contacts-style left player rail with speaking rings; Messages-style right chat panel with `Solved Chat` pill.
+* **Reveal & Podium Sheets:** Frosted `TURN_END` sheet (word reveal, 5× time-lapse, count-up score deltas) and `GAME_OVER` podium sheet with superlatives (`Master Artist`, `Fastest Mind`, `Unbroken Streak`, `Crowd Favorite` using `lucide-react` icons) plus horizontal **Match Art Gallery** with per-round PNG download.
+* **Responsive Ergonomics:** Desktop 3-column, tablet 2-column, mobile portrait leveraging `window.visualViewport` (soft keyboard never squashes canvas) and `env(safe-area-inset-*)`.
+* **Gate P4:** Playwright smoke tests pass at `1440×900`, `1024×768`, and `390×844` exercising mouse, touch, and stylus paths; 60-second continuous stroke stress test sustains ≥55 fps.
+
+### P5 — Track: 3D Engine, Next-Gen 120 Hz Vehicle Physics & Handling Feel
+* **Rendering Core (`EngineApp.ts`, `LoopController.ts`):** Imperative Three.js (`THREE.PCFShadowMap`, `ACESFilmicToneMapping`, `SRGBColorSpace`), procedural Rayleigh-inspired gradient sky dome + `PMREMGenerator` environment map so vehicle clearcoat and ceramic paint reflect the live biome sky with zero HDR files. Fixed **120 Hz** physics (`FIXED_DT = 1/120`) driven by a `performance.now()` accumulator (capped at 8 substeps to prevent spiral-of-death) with render-time transform interpolation (`alpha`). Never throttle physics rate on weak devices—scale graphics quality instead so ghosts and leaderboards remain 100% fair.
+* **Rapier World (`PhysicsWorld.ts`):** `@dimforge/rapier3d-compat` loaded lazily. Vertex-welded static trimesh colliders tagged per-triangle/collider with surface metadata (`ASPHALT | DIRT | ICE | BOOST | OFFROAD | RUMBLE_CURB`).
+* **Signature Arcade-Sim Vehicle Dynamics (`RaycastCar.ts`):**
+  - *4-Wheel Suspension & Anti-Roll:* Four local `-Y` suspension rays (`mass = 1000`, `springStiffness = 45000`, `springDamping = 4200`), lateral anti-roll bar stiffness coupling left/right wheel compression to prevent wobble while keeping cornering poise crisp, progressive bump-stop near full compression, and clamped landing impulse so 20 m drops absorb cleanly with zero pogo rebound.
+  - *Dynamic Visual Weight Transfer:* Decouple subtle sprung visual body pitch/roll (squat under launch, dive on hard braking, subtle lean into corners, suspension wheel travel + steering wheel lock) from the rock-solid physics collider.
+  - *Wall-Flow Chassis:* Smooth beveled rigid body (`friction = 0.0`, `restitution = 0.08`) so grazing guardrails scrubs a controlled fraction of speed and emits sparks instead of snagging or violently bouncing.
+  - *Powertrain & Pacejka-Inspired Grip:* Punchy low-end torque curve scaling to `maxSpeed = 65 m/s` (boost pads surge smoothly up to `80 m/s` with progressive decay back to top speed), quadratic aerodynamic drag, and speed-attenuated steering (`32°` tight agility at low speed tapering smoothly to `10°` surgical precision at 230+ km/h).
+  - *Intentional Drift State Machine:* High baseline grip (`0.92` front / `0.90` rear) for razor-sharp cornering. Tapping brake while steering above threshold smoothly initiates a controllable hairpin drift (rear grip eases to `0.48` with slip-angle clamping and yaw stability assist—never spins out uncontrollably; releasing straight out of an apex preserves exit momentum cleanly).
+  - *Gravity, Air Control & Loop Physics:* Heavy arcade gravity (`-24 m/s²`), zero mid-air thrust exploits, gentle airborne pitch/roll auto-leveling so jumps land squarely on all four wheels, and speed-squared aerodynamic downforce ($F_{\text{down}} = c_{\text{aero}} \cdot v^2$) directed along the car's local `-Y` axis. Enforce loop physics math: apex retention requires $v \ge \sqrt{g R}$ (~12.5 m/s for $R = 6.5\text{ m}$); calibrate drag and downforce so a 35 m/s loop entry sticks effortlessly through 360° inversion with safety margin.
+  - *Surface Physics Matrix:*
+    - `ASPHALT`: grip 1.0, low drag, crisp turn-in.
+    - `RUMBLE_CURB`: grip 0.94, subtle tactile audio/camera micro-rumble.
+    - `DIRT`: grip 0.74, progressive wide slide angle, elevated rolling resistance, dirt roost spray.
+    - `ICE`: grip 0.34, ultra-low lateral friction, long predictable momentum slides, crystalline spray.
+    - `OFFROAD`: grip 0.58, heavy drag penalty to discourage unintended corner cutting.
+    - `BOOST`: ramped forward impulse + brief overspeed ceiling + FOV surge + boost sound.
+* **Camera Rig & Controls (`CameraRig.ts`, `InputManager.ts`):** Velocity-lagging spring Chase Cam that anticipates steering yaw slightly, dynamic FOV (`65° → 84°` with speed, transient surge to `90°` on boost), subtle landing thump impulse (disabled under reduced motion), Hood Cam, Bumper Cam, and Orbit Victory Cam (`C` cycles). Full WASD/Arrows, Gamepad API (deadzone `0.12`, analog triggers/sticks), and responsive multi-touch with optional subtle steering assist.
+* **Handling Lab:** Dev-only drawer (toggled with `` ` ``) exposing live sliders for every suspension, grip, drift, downforce, and camera parameter, paired with a real-time telemetry sparkline (speed, lateral G, slip angle, suspension travel) and JSON preset copy.
+* **Gate P5 (Automated Node + Rapier Physics Suite):** Car settles on flat deck in `<1.5 s` with `<2 cm` vertical jitter; completes a 360° vertical loop at `35 m/s` with zero tire detachment; holds a 25° banked corner at `45 m/s` cleanly; lands a 20 m jump with `<0.3 m` rebound; grazes a wall at `60 m/s` with zero tunneling or snagging.
+
+### P6 — Track: Modular World, Living Outer-Track Effects, Biomes & 12 Signature Tracks
+* **Port-Based Modular Grid (`TrackCatalog.ts`):** Universal `16 × 4 × 16 m` cell grid where every road piece shares an identical boundary cross-section (`12 m` deck, `0.4 m` dual-tone apex curbs, `1.2 m` sculpted architectural guardrails + chamfered under-deck slab). Every piece declares typed ports (`position`, `direction`, `width`, `elevation`, `bank`). Connectivity, validation, and Magnetic Smart-Snap operate exclusively on port matching—zero ad-hoc special cases.
+* **22+ Procedural Track Pieces:**
+  - `START_GATE`, `FINISH_GATE`, `START_FINISH_LAP`, `CHECKPOINT_ARCH` (features a live overhead status light bar that pulses Apple Green when crossed)
+  - `STRAIGHT_1x1`, `STRAIGHT_WIDE`, `WIDTH_TRANSITION`, `BRIDGE_NARROW`, `SPLIT_FORK` (risk/reward dual paths), `CANOPY_TUNNEL` (architectural ribbed archways casting rhythmic sunlight bars across the road)
+  - `CURVE_90_1x1`, `CURVE_90_2x2`, `CURVE_90_3x3`, `BANK_ENTRY_25`, `BANK_CURVE_2x2`, `BANK_EXIT_25`
+  - `RAMP_SMOOTH_UP`, `RAMP_SMOOTH_DOWN`, `JUMP_KICKER`, `LANDING_SLOPE` (all built with G1/G2-continuous Hermite/Bézier profiles so ramps never catch suspension rays and jump landings match trajectory angles)
+  - `LOOP_360` (laterally offset 1 cell so exit clears entry cleanly), `WALL_RIDE_180` (banked vertical sweep), `QUARTER_PIPE`, `BOOST_PAD` (procedural animated chevron flow), `DIRT_SECTION`, `ICE_SECTION`
+  - **Auto-Projected Architectural Viaduct Supports:** Elevated road pieces automatically project clean tapered concrete/steel bridge piers down to the biome floor plane so skyways look monumental rather than floating in space.
+* **Outer-Track Living World & Atmospheric Effects (`EnvironmentManager.ts` + `OuterWorldDecor.ts`):**
+  - *Grounded Macro-Vistas:* Every track sits above a sculpted procedural biome floor (alpine meadow & valley river, tiered desert canyon floor, frozen Nordic glacier basin, slate twilight coastal bay with subtle horizon water shimmer) framed by distant parallax mountain silhouettes and layered cloud/mist bands—giving jumps and high-altitude loops exhilarating vertical scale.
+  - *Atmospheric Depth:* Procedural Rayleigh-inspired sky dome + sun disc & soft atmospheric halo + calibrated height/distance fog that blends horizon silhouettes seamlessly.
+  - *Outer-Track Architectural & Natural Set-Dressing (Instanced, Zero Collision Clutter):* Auto-placed near Start/Finish, apexes, and scenic overlooks: minimalist cantilevered grandstands, slow-rotating distant ridge wind turbines, sculpted low-poly pine groves, limestone rock arches, fractured glacial icebergs, and warm twilight viaduct light pylons + distant blinking spire beacons.
+  - *Ambient World Atmosphere (Quality-Scaled Instanced Particles):* Subtle biome life floating past the camera—alpine sunlit breeze motes, desert warm dust wisps, crisp Nordic light snowfall, and Twilight drifting warm embers/harbor mist.
+  - *Dynamic Vehicle & Trackside VFX (`TrackVFX.ts`):*
+    - Pooled ring-buffer **tire skidmarks** tinted by surface (dark charcoal rubber on asphalt, muddy grooves on dirt, frosted scratches on ice).
+    - Surface-specific **wheel spray particles** (pooled ≤150 instanced meshes: drift smoke puffs, terracotta dirt roost, sparkling ice crystals).
+    - **Wall-scrape sparks** emitting from chassis contact points on guardrail grazes.
+    - **Boost feedback:** subtle exhaust flare, expanding translucent shockwave ring when hitting a boost pad, and crisp minimalist edge speed-lines / subtle speed vignette above `180 km/h` (respects reduced motion).
+    - **Reactive lighting & grounding:** glowing red brake-light bar, soft contact-shadow blob tightly hugging the road under the car, and checkpoint light-sweep celebration.
+* **Track Compiler & Strict Budgets (`TrackBuilder.ts`):** One `InstancedMesh` per piece + shared material, **<50 draw calls**, **<300k triangles desktop / <120k mobile**, baked vertex-color ambient occlusion along curb/rail creases, vertex-welded seam-free Rapier collider, and complete GPU disposal (automated test proves `renderer.info.memory` returns exactly to baseline across 10 track switches).
+* **4 Museum-Grade Natural-Light Biomes (Zero Neon):**
+  - `ALPINE_STUDIO`: Cerulean daylight, crisp warm sun, matte warm-charcoal asphalt, crimson/porcelain curbs, sage architectural pines.
+  - `DESERT_PAVILION`: Golden-hour limestone mesas, terracotta valley dust, pale-amber haze, sun-bleached stone curbs.
+  - `NORDIC_GLACIER`: Overcast Scandinavian white-blue light, frosted matte ice decks, slate peaks, charcoal/international-orange markers.
+  - `TWILIGHT_ARCHITECTURE`: Deep slate dusk sky (never purple neon), warm architectural amber bridge lamps, cool harbor reflections.
+* **12 Handcrafted Official Tracks (`trackMaps.ts`):** Defined via a clean, readable DSL and **every single track verified finishable by a headless automated bot driver**:
+  - *Alpine:* `Foothill Warm-Up` (Easy), `Switchback Atelier` (Medium — rhythmic drift hairpins), `Summit Loop` (Hard — sky viaduct + 360° loop + tangent jump).
+  - *Desert:* `Mesa Cruise` (Easy), `Dune Kicker` (Medium — jump chains + dirt shortcut), `Canyon Spiral` (Hard — banked curves + bridge canyon).
+  - *Nordic:* `Frost Line` (Easy — intro ice bends), `Aurora Bank` (Medium — sweeping 25° banks + ice exits), `Crevasse Run` (Hard — ice + boost chains + loop).
+  - *Twilight:* `Lamplight Circuit` (Easy — illuminated viaducts), `Viaduct Nocturne` (Medium — split routes + canopy tunnels), `Obsidian Spire` (Hard — elevation climbs + wall-ride + loop).
+  - Each includes `difficulty`, `biome`, `laps`, and `medalTimes` derived from verified Author Time (`Gold ×1.05`, `Silver ×1.15`, `Bronze ×1.35`).
+* **Gate P6:** All 12 tracks compile in `<1.5 s`, are completed cleanly by the headless bot, stay strictly inside draw-call and triangle budgets, and pass the 10-switch GPU memory disposal test.
+
+### P7 — Track: Race Logic, 1 ms Timing, Multi-Ghosts, Racing-Line Coach & Storage
+* **Race State Machine (`RaceStateMachine.ts`):** `LOADING → COUNTDOWN (1.5 s snappy 3-2-1-GO with live engine revving) → RACING ↔ PAUSED → FINISHED`.
+* **Anti-Tunneling Checkpoints (`CheckpointSystem.ts`):** Swept line-segment (`prevPos → currPos`) tested against checkpoint OBB in local space so a 280+ km/h car never tunnels past a gate. Forward dot-product validates direction and triggers a clean `Wrong Way` pill when reversed >1 s. Strict sequential enforcement + multi-lap support.
+* **Sub-Tick Precision Timer (`RaceTimer.ts`):** Deterministic physics tick clock + linear sub-tick crossing fraction interpolation, stored as float seconds and rendered `MM:SS.mmm` in `tabular-nums`. Checkpoint split deltas display `#34C759` / `#FF3B30` paired with `▲`/`▼` indicators. Evaluates Bronze, Silver, Gold, and Author medals.
+* **Zero-Reload Iteration:** Instant Restart (`R`/`Enter`) resets rigid body, timer, checkpoints, VFX pools, and ghosts in **<50 ms** with zero scene reload. Checkpoint Respawn (`Backspace`) resets to last checkpoint and flags the run ineligible for PBs/ghosts/leaderboards. Auto-prompt on out-of-bounds drop or inverted >1.5 s.
+* **IndexedDB Storage (`LocalDB.ts` via `idb`):** Versioned schema storing PBs, best splits, medals, custom tracks, compressed ghosts, garage builds, and settings.
+* **20 Hz Multi-Ghost Engine (`GhostRecorder.ts`, `GhostPlayer.ts`):** Records 20 Hz quantized deltas (1 cm position precision, smallest-three quaternion packing, steering/brake/boost flags) + per-tick input bitmask log, `pako`-deflated (`<6 KB/min`). Plays back up to **3 simultaneous ghosts** (PB, Target Medal/Author, Rival) using Catmull-Rom spline positions + `Quaternion.slerp`, custom frosted Fresnel hologram material, turning wheels, brake lights, and **Proximity Fade** (opacity `0.50` beyond 8 m, smoothstep down to `0.06` inside 2.5 m). Zero car-to-ghost collision.
+* **3D Racing-Line Coach (`L` toggle):** Resamples selected ghost path at 1 m intervals into a single-draw-call translucent ribbon mesh (soft edges, polygon-offset depth-tested) colored Apple Blue (full throttle), Amber (coast/drift), and Red (braking) directly from the ghost's input log, with crisp braking-point tick markers. Labeled accurately as `Racing Line`.
+* **Gate P7:** Swept OBB anti-tunneling, sub-tick timer interpolation, medal thresholds, and ghost encode/decode round-trip tests pass; measured restart time `<50 ms`.
+
+### P8 — Track: 3D Track Editor, Track Doctor, Photo-Studio Garage & Minimalist HUD
+* **3D Modular Editor (`EditorController.ts`, `CommandHistory.ts`):** Hairline elevation plane at `y = elevation × 4`. Controls: Pan (`Right-Drag`/`WASD`), Orbit (`Middle-Drag`/`Q-E`), Zoom (`Scroll`), Elevation (`Shift+Scroll`/`Z`/`C`), Rotate (`R`/`Space`), Place (`Click`), Erase (`X`/`Delete`). Ghost placement preview tints Apple Blue when valid and Apple Red on overlap/clearance violation. Port-driven **Magnetic Smart-Snap Assist** (toggleable), viaduct pillar toggle, 100-step Command-Pattern Undo/Redo (drag strokes coalesce into a single command), and a **Track Doctor** panel listing issues (missing Start/Finish, disconnected port gaps, overlapping footprints) that smoothly orbits/focuses the camera to each issue on click.
+* **Instant Test Drive (`T`):** Compiles editor state in-memory into `TrackBuilder` + `PhysicsWorld` in **<200 ms** by reusing the active scene. First clean finish stamps `Author Verified` + author time and captures a crisp `512×288` offscreen thumbnail.
+* **`TRK1` Share Codes (`trkCodec.ts`):** JSON → binary varint pack → `pako` deflate → base64url with version byte + CRC32 checksum, strictly ≤16 KB. Import validates checksum, piece whitelist, coordinate bounds, schema, and port connectivity—never executes arbitrary code, and returns specific human-readable diagnostics on failure.
+* **Cyclorama Photo-Studio Garage (`GarageScene.ts`, `CarCustomizer.ts`):** Seamless curved cyclorama backdrop (warm alabaster in Light / matte obsidian in Dark) with overhead softbox reflections, subtle tire contact shadows, slow idle turntable, inertia drag-to-orbit, and a floating frosted inspector.
+  - *Sculpted Procedural Coupe (~4.2 × 1.9 × 1.2 m):* Built from beveled extrusions, curved lathe wheel arches, recessed smoked-glass canopy, front aero splitter, rear diffuser, animated steering/spinning wheels with visible brake calipers, and full-width glowing tail-light bar—must look genuinely designed, never boxy.
+  - *100% Cosmetic Customization:* Ceramic paints (`Titanium #A7A9AC`, `Starlight #E8DCC8`, `Midnight #1D1F2B`, `British Racing Green #004225`, `Chalk #E8E6E1`, `Papaya #FF8200`, `Klein Blue #002FA7`), `MeshPhysicalMaterial` finishes (`Matte`, `Satin`, `Gloss`, `Metallic`), Liveries, Rims (3), Exhausts (3), Spoilers (3).
+* **Minimalist Racing HUD (`TrackGame.tsx`):** Top-center frosted pill (`MM:SS.mmm` + hairline + CP counter + animated split toast); bottom-right sleek `KM/H` (`m/s × 3.6`) + `GEAR` + `3px` precision RPM bar; compact corner icon pills (`R`, `Backspace`, `C`, `L`, `Esc`); frosted Victory Results sheet over slow-orbiting camera with tabular split breakdown and instant 1-key `R` Restart / `Next Track`.
+* **Gate P8:** Complex custom track round-trips losslessly through `TRK1` (and malformed/corrupt/oversized codes are rejected cleanly); `Editor → Test Drive → Clean Finish → Author Verified + Thumbnail` works end-to-end.
+
+### P9 — Track: Live Synchronous Multiplayer & Validated Leaderboards
+* **3 Live Multiplayer Modes:**
+  - `TIME_ATTACK_LIVE`: 3 or 5 min shared session; best valid lap wins.
+  - `GRAND_PRIX_CUP`: 3–5 track playlist with F1 points (`25-18-15-12-10-8-6-4`) and series podium.
+  - `KNOCKOUT`: Last-placed car eliminated at the end of each lap, smoothly transitioning into Live Spectator cam until one champion remains.
+  - Supports Official tracks OR Host Custom (`TRK1-`) tracks validated server-side prior to match launch.
+* **Smooth Netcode & Anti-Cheat (`server/track.ts`):** Each client simulates only its own car at 120 Hz. Streams compact 28-byte binary transform frames at 20 Hz; clients render non-colliding live rivals using a 100 ms jitter buffer, Hermite interpolation, proximity fade, floating name + rank pill, and live voice-speaking dot. Server tracks live rank from checkpoint progress and rejects impossible telemetry (speed >100 m/s, teleports, skipped checkpoints, non-monotonic timestamps). Finished/eliminated players seamlessly enter Live Spectator cam cycling across active racers.
+* **Server-Validated Global Leaderboards:** Finish submissions include the compressed ghost + input log. Server verifies plausibility (minimum theoretical lap time, monotonic checkpoint splits, ghost spatial continuity) and writes best times via `firebase-admin` to `leaderboards/{trackId}/entries/{playerId}`. Top-50 drawer lets any player download and race against any opponent's ghost in one click. (Optional hardening: deterministic headless replay for Top-10 via `@dimforge/rapier3d-deterministic-compat`—verify exact package availability before installing.)
+* **Gate P9:** 3-client headless WebSocket race completes `TIME_ATTACK_LIVE`, `GRAND_PRIX_CUP`, and `KNOCKOUT` cleanly; forged impossible finish submissions are rejected by server anti-cheat.
+
+### P10 — Procedural Audio Soundscape, Performance, QA & Final Polish
+* **Procedural Racing Synthesizer (`soundFx.ts`):**
+  - *Engine:* Dual detuned saw/pulse oscillators + sine sub-bass + filtered intake noise tracking RPM across 6 simulated gear ratios; crisp ~25% RPM drop + 40 ms band-passed exhaust pop on upshifts; low-pass filter opens dynamically with throttle.
+  - *Boost & Aero:* Sweeping boost turbine whine (`800 → 3200 Hz`) and progressive filtered wind rush fading in above `150 km/h`.
+  - *Surface & Impact Acoustics:* Lateral-slip band-passed tire screech (`1.2–2.8 kHz`) on asphalt, filtered gravel crunch on dirt, airy crystalline hiss on ice, metallic guardrail scrape resonance on wall grazes, deep suspension landing thud (`60 Hz` sine + noise burst, 180 ms), crisp Doppler whoosh passing checkpoint arches/rivals, countdown tones (`440 Hz ×3 → 880 Hz`), and musical rising/falling split chimes.
+  - *Mix Hygiene:* Smooth all Web Audio parameter updates via `setTargetAtTime` (~30 ms) to eliminate zipper noise. Spatialize up to 4 closest rivals via lightweight `PannerNode`s. Persisted `Master / Engine / SFX / UI` sliders.
+* **Sketch SFX:** Soft tactile join pop, brush click, muted two-note close guess, warm major arpeggio on solve, soft wooden final-10s timer tick, turn-end chime, and restrained victory chord (peaks strictly below `-12 dBFS`).
+* **Performance & Adaptive Scaling:** Target **120 fps desktop / 60 fps mid-range mobile**. Car-following tight directional shadow frustum (`±65 m`; `2048px` desktop / `1024px` mobile), DPR cap `min(dpr, isMobile ? 1.5 : 2)`, `Graphics Quality` (`Low | Medium | High`), zero per-frame garbage allocations, and hysteresis-guarded adaptive resolution (steps DPR down once if frame time exceeds budget by >20% for 2 s). Mobile landscape racing ergonomics with clean portrait rotate guidance and `env(safe-area-inset-*)` padding.
+* **Comprehensive Test Suite:** `src/utils/studioCore.test.ts` + per-module unit tests covering fuzzy matching, scoring, anti-cheat payload sanitizer, swept OBB checkpoints, sub-tick timer/medals, `TRK1` fuzz/corrupt/oversized/hostile inputs, ghost round-trip & plausibility checks, port connectivity, Zod protocol validation, and fake-timer reconnects. Headless WS integration tests for Sketch & Track. Playwright smoke suite across Desktop (`1440×900`), Tablet (`1024×768`), and Mobile (`390×844`) with zero console errors or warnings.
+* **Micro-Polish Pass:** Verify every peak moment has cohesive visual + audio + haptic feedback: room join, player join/leave, ready toggle, countdown, correct guess (≤40 restrained particles), close guess (2 px shake), turn end, podium (subtle celebratory motion), start lights, checkpoint pass, new PB (gold ring pulse + chime), medal unlock, boost surge, heavy landing, wrong way, and finish.
+* **Gate P10:** Every unit, integration, and Playwright smoke test green; `tsc --noEmit` clean; measured FPS, draw calls, triangle counts, gzipped hub bundle size, and restart latency recorded in `docs/STATUS.md`.
+
+### P11 — Stretch Polish (Execute Only After P0–P10 Gates Are 100% Green)
+* **Daily Challenge:** Deterministic date-seeded procedural track validated by port connectivity + bot test, with shared daily ghost comparison.
+* **Progression & Utility:** 12 understated Studio Achievements, Career Stats sheet, non-intrusive first-run coach marks per game, **Photo Mode** (free orbit, tilt/FOV sliders, hide HUD, high-res PNG capture from Garage or Results), and Settings sheet with full Track keyboard remapping + gamepad deadzone tuning.
+
+---
+
+## 5. Security & Reliability Checklist
+* Validate every inbound WebSocket payload and track import server-side with `zod`.
+* Enforce strict byte caps and per-message-type rate limits; throttle room-code guessing.
+* Sanitize player names and chat text (length, Unicode control chars, profanity); **never** use `dangerouslySetInnerHTML`.
+* Enforce WebSocket `Origin` allow-list and per-`playerId` room bans.
+* Show an explicit in-app mic explanation sheet before invoking `getUserMedia`.
+* Zero third-party analytics by default. Keep all private credentials strictly in `.env`; only public Firebase web config enters the client bundle.
+
+---
+
+## 6. Deliverables & Final Verification Report
+Ship complete, accurate documentation:
+* `README.md` (local setup, `.env` reference, scripts, deployment notes)
+* `docs/AUDIT.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/STATUS.md`
+* `.env.example` and `firestore.rules`
+
+Conclude with a transparent final engineering report summarizing:
+1. What was built and verified in each phase (`P0`–`P11`).
+2. Exact commands executed (`typecheck`, `test`, `build`, Playwright smoke, physics tests) and their real output.
+3. Measured metrics: desktop & mobile FPS, draw calls, triangle counts, hub gzipped bundle size, track load time, and Track restart latency.
+4. Any known limitations or unverified items (matching `docs/STATUS.md`). Never mark a feature complete without proof.

@@ -1,0 +1,6 @@
+{
+  "name": "Studio Arcade",
+  "description": "Real-time multiplayer game studio with WebSocket room orchestration, binary transform framing, and Studio Glass workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
