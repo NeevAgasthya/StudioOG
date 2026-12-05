@@ -1,0 +1,69 @@
+{
+  "frameBudgetMs": 16.67,
+  "dynamicDpr": {
+    "windowDurationMs": 2000,
+    "downscaleOverBudgetRatio": 1.20,
+    "downscaleTriggerP95Ms": 20.0,
+    "upscaleRecoveryP95Ms": 13.5,
+    "hysteresisCooldownMs": 2000,
+    "downscaleStep": 0.10,
+    "upscaleStep": 0.05,
+    "floorDpr": 0.85
+  },
+  "tiers": {
+    "low": {
+      "id": "low",
+      "label": "Low",
+      "dprCap": 1.0,
+      "minDynamicDprScale": 0.85,
+      "shadowsEnabled": false,
+      "shadowMapSize": 0,
+      "shadowFrustumMeters": 0,
+      "antialias": false,
+      "sceneryDensity": 0.35,
+      "maxParticles": 40,
+      "maxSkidSegments": 120,
+      "terrainGridResolution": 68,
+      "cloudCount": 0,
+      "chunkLengthMeters": 10000,
+      "drawCallBudget": 40,
+      "triangleBudget": 80000
+    },
+    "medium": {
+      "id": "medium",
+      "label": "Medium",
+      "dprCap": 1.5,
+      "minDynamicDprScale": 0.85,
+      "shadowsEnabled": true,
+      "shadowMapSize": 1024,
+      "shadowFrustumMeters": 55,
+      "antialias": true,
+      "sceneryDensity": 0.7,
+      "maxParticles": 100,
+      "maxSkidSegments": 300,
+      "terrainGridResolution": 100,
+      "cloudCount": 18,
+      "chunkLengthMeters": 1800,
+      "drawCallBudget": 65,
+      "triangleBudget": 160000
+    },
+    "high": {
+      "id": "high",
+      "label": "High",
+      "dprCap": 2.0,
+      "minDynamicDprScale": 0.85,
+      "shadowsEnabled": true,
+      "shadowMapSize": 2048,
+      "shadowFrustumMeters": 85,
+      "antialias": true,
+      "sceneryDensity": 1.0,
+      "maxParticles": 160,
+      "maxSkidSegments": 600,
+      "terrainGridResolution": 132,
+      "cloudCount": 28,
+      "chunkLengthMeters": 1000,
+      "drawCallBudget": 110,
+      "triangleBudget": 300000
+    }
+  }
+}

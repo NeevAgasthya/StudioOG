@@ -1,0 +1,125 @@
+{
+  "datasets": [
+    {
+      "name": "bacinger/f1-circuits",
+      "url": "https://github.com/bacinger/f1-circuits",
+      "rawGeoJson": "https://raw.githubusercontent.com/bacinger/f1-circuits/master/f1-circuits.geojson",
+      "license": "MIT",
+      "format": "GeoJSON",
+      "use": "Primary clean-licensed source for real F1 circuit centrelines & base altitude metadata."
+    },
+    {
+      "name": "TUMFTM/racetrack-database",
+      "url": "https://github.com/TUMFTM/racetrack-database",
+      "license": "LGPL-3.0",
+      "format": "CSV [x_m, y_m, w_tr_right_m, w_tr_left_m] + racelines CSV",
+      "use": "Offline reference for real track widths & optimal minimum-curvature racing lines (do not bundle raw LGPL CSVs directly in client JS without LGPL notice)."
+    },
+    {
+      "name": "OpenStreetMap Overpass API",
+      "url": "https://overpass-turbo.eu/",
+      "license": "ODbL-1.0",
+      "format": "OSM XML / GeoJSON (highway=raceway)",
+      "use": "Optional extraction of pit lanes, grandstands, and nearby water/coastlines."
+    },
+    {
+      "name": "Copernicus GLO-30 DEM (OpenTopography)",
+      "url": "https://portal.opentopography.org/",
+      "license": "Copernicus Open License (credit required)",
+      "format": "GeoTIFF 30m DEM",
+      "use": "Offline elevation sampling along GeoJSON lat/lon points (apply cubic spline smoothing)."
+    }
+  ],
+  "referenceRepos": [
+    {
+      "name": "dimforge/rapier",
+      "url": "https://github.com/dimforge/rapier",
+      "license": "Apache-2.0",
+      "use": "120 Hz rigid-body + raycast suspension vehicle controller."
+    },
+    {
+      "name": "icurtis1/raycast-vehicle",
+      "url": "https://github.com/icurtis1/raycast-vehicle",
+      "license": "MIT",
+      "use": "Three.js raycast car architecture, shadow texel snapping, skidmarks, FOV boost, mobile joystick."
+    },
+    {
+      "name": "pmndrs/racing-game",
+      "url": "https://github.com/pmndrs/racing-game",
+      "license": "MIT",
+      "use": "Open-source Three.js racing reference for drift smoke, skid trails, and HUD feel."
+    },
+    {
+      "name": "gkjohnson/three-mesh-bvh",
+      "url": "https://github.com/gkjohnson/three-mesh-bvh",
+      "license": "MIT",
+      "use": "Fast BVH spatial queries/raycasting for track editor and surface probes."
+    },
+    {
+      "name": "KenneyNL/Starter-Kit-Racing",
+      "url": "https://github.com/KenneyNL/Starter-Kit-Racing",
+      "license": "MIT code / CC0 assets",
+      "use": "CC0 vehicle GLBs, wheel socket conventions, and CC0 tire skid audio."
+    }
+  ],
+  "cc0Assets": [
+    {
+      "name": "Kenney Nature Kit (329 GLBs)",
+      "url": "https://kenney.nl/assets/nature-kit",
+      "license": "CC0",
+      "use": "Instanced low-poly pines, palms, rocks, cliffs."
+    },
+    {
+      "name": "Kenney Car Kit (50 GLBs)",
+      "url": "https://kenney.nl/assets/car-kit",
+      "license": "CC0",
+      "use": "Low-poly racing vehicle templates & wheel sockets."
+    },
+    {
+      "name": "Kenney Racing Kit",
+      "url": "https://kenney.nl/assets/racing-kit",
+      "license": "CC0",
+      "use": "Grandstands, tents, flags, trackside barriers, kerbs."
+    },
+    {
+      "name": "Quaternius Ultimate Stylized Nature",
+      "url": "https://quaternius.com/packs/ultimatestylizednature.html",
+      "license": "CC0",
+      "use": "Cohesive stylized trees & foliage."
+    },
+    {
+      "name": "Poly Haven (1K Skies & Textures)",
+      "url": "https://polyhaven.com/hdris",
+      "license": "CC0",
+      "use": "Optional 1K HDRI sky reflections & seamless asphalt/gravel/grass."
+    },
+    {
+      "name": "ambientCG",
+      "url": "https://ambientcg.com/",
+      "license": "CC0",
+      "use": "Seamless 1K road, kerb, and concrete PBR maps."
+    }
+  ],
+  "npmPackages": {
+    "runtime": [
+      "three",
+      "@types/three",
+      "@dimforge/rapier3d-compat",
+      "three-mesh-bvh",
+      "lucide-react",
+      "idb",
+      "pako",
+      "@types/pako",
+      "zod",
+      "ws"
+    ],
+    "dev": [
+      "@playwright/test",
+      "@gltf-transform/cli",
+      "sharp",
+      "rollup-plugin-visualizer",
+      "vitest",
+      "tsx"
+    ]
+  }
+}

@@ -11,14 +11,19 @@ import {
   type ProtocolErrorCode,
   type RoomSnapshot,
   ServerMessageSchema,
+  type SketchOp,
+  type SketchOpsServerMessage,
+  type SketchRoundStateMessage,
   type SketchRules,
   type StudioGameId,
+  type TrackEventClientMessage,
+  type TrackRaceStateMessage,
   type TrackRules,
   type VoiceSignalMessage,
   type VoiceSignalServerMessage,
   type CarTransformFrame,
   decodeCarTransformFrame,
-  encodeCarTransformFrame,
+  encodeCompactCarTransformFrame,
 } from '../shared/protocol.ts';
 import { MonotonicClockSync } from './clockSync.ts';
 import { soundFx } from './soundFx.ts';
@@ -52,11 +57,17 @@ export interface StudioClientSnapshot {
   readonly rttMs: number | null;
   readonly estimatedServerTimeMs: number;
   readonly wasClonedTabDeduplicated: boolean;
+  readonly sketchRound: SketchRoundStateMessage | null;
+  readonly sketchDrawerWord: string | null;
+  readonly sketchWordChoices: readonly string[] | null;
+  readonly sketchHint: { readonly text: string; readonly timestampMs: number } | null;
+  readonly trackRaceState: TrackRaceStateMessage | null;
 }
 
 type Listener = (snapshot: StudioClientSnapshot) => void;
 type VoiceSignalListener = (msg: VoiceSignalServerMessage) => void;
 type BinaryCarFrameListener = (frame: CarTransformFrame) => void;
+type SketchOpsListener = (msg: SketchOpsServerMessage) => void;
 
 export class StudioWsClient {
   private readonly identity: TabIdentityState;
@@ -64,14 +75,22 @@ export class StudioWsClient {
   private readonly listeners = new Set<Listener>();
   private readonly voiceListeners = new Set<VoiceSignalListener>();
   private readonly carFrameListeners = new Set<BinaryCarFrameListener>();
+  private readonly sketchOpsListeners = new Set<SketchOpsListener>();
+  private readonly beforeLeaveListeners = new Set<() => void>();
 
   private ws: WebSocket | null = null;
   private connectionGeneration = 0;
   private status: ConnectionStatus = 'connecting';
   private room: RoomSnapshot | null = null;
   private lastStateSeq = 0;
+  private activeMatchSeq: number | null = null;
   private lastNotice: string | null = null;
   private lastError: StudioClientSnapshot['lastError'] = null;
+  private sketchRound: SketchRoundStateMessage | null = null;
+  private sketchDrawerWord: string | null = null;
+  private sketchWordChoices: readonly string[] | null = null;
+  private sketchHint: StudioClientSnapshot['sketchHint'] = null;
+  private trackRaceState: TrackRaceStateMessage | null = null;
 
   private pingSeq = 1;
   private readonly pendingPings = new Map<number, number>();
@@ -112,6 +131,37 @@ export class StudioWsClient {
     };
   }
 
+  public subscribeSketchOps(listener: SketchOpsListener): () => void {
+    this.sketchOpsListeners.add(listener);
+    return () => {
+      this.sketchOpsListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Registers a synchronous callback executed BEFORE `room:leave` or
+   * `lobby:start` ('cancel') is transmitted so high-frequency game loops
+   * (e.g. 20 Hz Track binary car frames) halt cleanly with zero trailing sends.
+   */
+  public registerBeforeLeaveHook(listener: () => void): () => void {
+    this.beforeLeaveListeners.add(listener);
+    return () => {
+      this.beforeLeaveListeners.delete(listener);
+    };
+  }
+
+  private stopOutboundMatchFramesSync(): void {
+    this.leavingInGame = true;
+    this.activeMatchSeq = null;
+    for (const hook of this.beforeLeaveListeners) {
+      try {
+        hook();
+      } catch {
+        // Ignore hook errors during leave teardown
+      }
+    }
+  }
+
   public getSnapshot(): StudioClientSnapshot {
     return {
       status: this.status,
@@ -124,6 +174,11 @@ export class StudioWsClient {
       rttMs: this.clockSync.getRttMs(),
       estimatedServerTimeMs: this.clockSync.estimatedServerTime(),
       wasClonedTabDeduplicated: this.identity.wasClonedTabDeduplicated,
+      sketchRound: this.sketchRound,
+      sketchDrawerWord: this.sketchDrawerWord,
+      sketchWordChoices: this.sketchWordChoices,
+      sketchHint: this.sketchHint,
+      trackRaceState: this.trackRaceState,
     };
   }
 
@@ -257,6 +312,9 @@ export class StudioWsClient {
         this.room = msg.room;
         if (msg.room.phase === 'IN_GAME') {
           this.leavingInGame = false;
+          this.activeMatchSeq = msg.room.matchSeq;
+        } else {
+          this.activeMatchSeq = null;
         }
         this.identity.roomCode = msg.room.roomCode;
         persistActiveRoomCode(msg.room.roomCode);
@@ -268,6 +326,15 @@ export class StudioWsClient {
           this.identity.displayName = me.displayName;
           this.identity.avatar = me.avatar;
         }
+        if (msg.room.phase !== 'IN_GAME' || msg.room.selectedGame !== 'sketch') {
+          this.sketchRound = null;
+          this.sketchDrawerWord = null;
+          this.sketchWordChoices = null;
+          this.sketchHint = null;
+        }
+        if (msg.room.phase !== 'IN_GAME' || msg.room.selectedGame !== 'track') {
+          this.trackRaceState = null;
+        }
         this.syncUrlRoomParam(msg.room.roomCode);
         this.emit();
         return;
@@ -276,6 +343,11 @@ export class StudioWsClient {
       if (msg.t === 'room:left') {
         this.room = null;
         this.lastStateSeq = 0;
+        this.activeMatchSeq = null;
+        this.sketchRound = null;
+        this.sketchDrawerWord = null;
+        this.sketchHint = null;
+        this.trackRaceState = null;
         this.identity.roomCode = null;
         persistActiveRoomCode(null);
         this.syncUrlRoomParam(null);
@@ -284,8 +356,14 @@ export class StudioWsClient {
       }
 
       if (msg.t === 'room:kicked') {
+        this.stopOutboundMatchFramesSync();
         this.room = null;
         this.lastStateSeq = 0;
+        this.activeMatchSeq = null;
+        this.sketchRound = null;
+        this.sketchDrawerWord = null;
+        this.sketchHint = null;
+        this.trackRaceState = null;
         this.identity.roomCode = null;
         persistActiveRoomCode(null);
         this.syncUrlRoomParam(null);
@@ -299,6 +377,42 @@ export class StudioWsClient {
         for (const listener of this.voiceListeners) {
           listener(msg);
         }
+        return;
+      }
+
+      if (msg.t === 'sketch:ops') {
+        for (const listener of this.sketchOpsListeners) {
+          listener(msg);
+        }
+        return;
+      }
+
+      if (msg.t === 'sketch:round_state') {
+        this.sketchRound = msg;
+        if (msg.phase !== 'drawing' || msg.drawerPlayerId !== this.identity.playerId) {
+          this.sketchDrawerWord = null;
+          this.sketchWordChoices = null;
+        }
+        this.emit();
+        return;
+      }
+
+      if (msg.t === 'sketch:drawer_word') {
+        this.sketchDrawerWord = msg.word;
+        this.sketchWordChoices = msg.wordChoices ?? null;
+        this.emit();
+        return;
+      }
+
+      if (msg.t === 'sketch:hint') {
+        this.sketchHint = { text: msg.text, timestampMs: Date.now() };
+        this.emit();
+        return;
+      }
+
+      if (msg.t === 'track:race_state') {
+        this.trackRaceState = msg;
+        this.emit();
         return;
       }
 
@@ -391,17 +505,33 @@ export class StudioWsClient {
   }
 
   public updateProfile(displayName: string, avatar: AvatarConfig): void {
+    const mergedAvatar: AvatarConfig = {
+      ...avatar,
+      ...(avatar.carPaintHex
+        ? { carPaintHex: avatar.carPaintHex }
+        : this.identity.avatar.carPaintHex
+          ? { carPaintHex: this.identity.avatar.carPaintHex }
+          : {}),
+    };
     this.identity.displayName = displayName;
-    this.identity.avatar = avatar;
+    this.identity.avatar = mergedAvatar;
     persistPreferredDisplayName(displayName);
-    persistPreferredAvatar(avatar);
+    persistPreferredAvatar(mergedAvatar);
     this.sendRaw({
       v: PROTOCOL_VERSION,
       t: 'profile:update',
       displayName,
-      avatar,
+      avatar: mergedAvatar,
     });
     this.emit();
+  }
+
+  public updateCarPaint(carPaintHex: string): void {
+    if (!/^#[0-9a-fA-F]{6}$/.test(carPaintHex)) return;
+    this.updateProfile(this.identity.displayName, {
+      ...this.identity.avatar,
+      carPaintHex,
+    });
   }
 
   public updateDisplayName(displayName: string): void {
@@ -472,7 +602,7 @@ export class StudioWsClient {
   }
 
   public leaveRoom(): void {
-    this.leavingInGame = true;
+    this.stopOutboundMatchFramesSync();
     this.lastError = null;
     this.sendRaw({
       v: PROTOCOL_VERSION,
@@ -509,7 +639,7 @@ export class StudioWsClient {
 
   public setLobbyStart(action: 'start' | 'cancel'): void {
     if (action === 'cancel') {
-      this.leavingInGame = true;
+      this.stopOutboundMatchFramesSync();
     }
     this.sendRaw({
       v: PROTOCOL_VERSION,
@@ -549,7 +679,18 @@ export class StudioWsClient {
     });
   }
 
-  public sendCarTransformFrame(frame: CarTransformFrame): void {
+  public sendSketchOps(ops: SketchOp[]): void {
+    if (ops.length === 0) return;
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      t: 'sketch:ops',
+      ops: ops.slice(0, 32),
+    });
+  }
+
+  public sendTrackEvent(
+    payload: Omit<TrackEventClientMessage, 'v' | 't'>
+  ): void {
     if (this.leavingInGame || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return;
     }
@@ -560,11 +701,41 @@ export class StudioWsClient {
     ) {
       return;
     }
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      t: 'track:event',
+      ...payload,
+    });
+  }
+
+  public sendCarTransformFrame(
+    frame: CarTransformFrame,
+    expectedMatchSeq?: number
+  ): void {
+    if (this.leavingInGame || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (
+      !this.room ||
+      this.room.phase !== 'IN_GAME' ||
+      this.room.selectedGame !== 'track'
+    ) {
+      return;
+    }
+    if (
+      expectedMatchSeq !== undefined &&
+      (this.activeMatchSeq === null || this.activeMatchSeq !== expectedMatchSeq)
+    ) {
+      return;
+    }
     const connectedCount = this.room.players.filter((p) => p.connected).length;
     if (connectedCount < 2) {
       return;
     }
-    const bytes = encodeCarTransformFrame(frame);
+    const bytes = encodeCompactCarTransformFrame({
+      ...frame,
+      matchSeq: expectedMatchSeq ?? this.activeMatchSeq ?? 1,
+    });
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
     this.ws.send(copy.buffer);

@@ -8,6 +8,7 @@ import {
   Eye,
   LogOut,
   MoreHorizontal,
+  Palette,
   Play,
   Send,
   ShieldCheck,
@@ -31,7 +32,7 @@ import type {
   TrackMultiplayerMode,
   TrackRules,
 } from '../shared/protocol.ts';
-import { TRACK_REGISTRY } from '../shared/trackRegistry.ts';
+import { TrackCarousel } from './TrackCarousel.tsx';
 import { triggerHaptic } from '../services/haptics.ts';
 import {
   PROBE_CHECK_SPECS,
@@ -69,6 +70,8 @@ export interface LobbyProps {
     targetPlayerId: string
   ) => void;
   readonly onSendChat: (text: string) => void;
+  readonly onOpenGarage?: () => void;
+  readonly onOpenTrackEditor?: () => void;
 }
 
 export const Lobby: React.FC<LobbyProps> = ({
@@ -83,6 +86,8 @@ export const Lobby: React.FC<LobbyProps> = ({
   onStartOrCancelCountdown,
   onModeratePlayer,
   onSendChat,
+  onOpenGarage,
+  onOpenTrackEditor,
 }) => {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -90,6 +95,9 @@ export const Lobby: React.FC<LobbyProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [customWordsDraft, setCustomWordsDraft] = useState(() =>
     room.sketchRules.customWords.join(', ')
+  );
+  const [trk1Draft, setTrk1Draft] = useState(() =>
+    room.trackRules.trackId.startsWith('TRK1-') ? room.trackRules.trackId : ''
   );
   const [countdownSecLeft, setCountdownSecLeft] = useState<number | null>(null);
   const lastPlayedTickRef = useRef<number | null>(null);
@@ -323,7 +331,7 @@ export const Lobby: React.FC<LobbyProps> = ({
               ? 'Guests can initiate a 20-second majority votekick if needed.'
               : room.selectedGame === 'track'
                 ? 'Track supports solo (1P) or multiplayer (up to 8P) starts.'
-                : 'Sketch — coming soon. Switch to Track to race solo or with friends.'
+                : 'Sketch requires at least 2 connected players (up to 12P).'
           }
         >
           {room.players.map((player) => {
@@ -348,6 +356,15 @@ export const Lobby: React.FC<LobbyProps> = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-sm font-medium text-[var(--studio-ink)]">
                       <span className="truncate">{player.displayName}</span>
+                      {room.selectedGame === 'track' &&
+                      player.avatar.carPaintHex ? (
+                        <span
+                          title={`F1 Livery ${player.avatar.carPaintHex}`}
+                          aria-label={`F1 paint ${player.avatar.carPaintHex}`}
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                          style={{ backgroundColor: player.avatar.carPaintHex }}
+                        />
+                      ) : null}
                       {isMe ? (
                         <span className="text-xs text-[var(--studio-ink-2)]">
                           (You)
@@ -587,7 +604,7 @@ export const Lobby: React.FC<LobbyProps> = ({
         >
           <GroupedRow
             label="Selected Game"
-            description="Track supports 1–8 players now. Sketch is coming soon."
+            description="Track supports 1–8 players. Sketch supports 2–12 players."
             right={
               <SegmentedControl<StudioGameId>
                 ariaLabel="Selected game"
@@ -601,7 +618,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                   },
                   {
                     value: 'sketch',
-                    label: 'Sketch (Soon)',
+                    label: 'Sketch (2–12P)',
                     disabled: !isHost,
                   },
                 ]}
@@ -747,9 +764,28 @@ export const Lobby: React.FC<LobbyProps> = ({
             </>
           ) : (
             <>
+              {onOpenGarage ? (
+                <GroupedRow
+                  label="F1 Studio Garage"
+                  description="Customize your paint, finish, livery stripe, tire compound, and rims. Paint color syncs live to this lobby."
+                  right={
+                    <Button
+                      variant="tinted"
+                      size="sm"
+                      onClick={() => {
+                        soundFx.playUiClick();
+                        onOpenGarage();
+                      }}
+                    >
+                      <Palette className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Open Garage</span>
+                    </Button>
+                  }
+                />
+              ) : null}
               <GroupedRow
                 label="Race Mode"
-                description="Live Time Attack session, multi-track Grand Prix Cup, or Elimination Knockout."
+                description="Live Time Attack session (3 or 5 min), 3-lap Grand Prix Grid Race, or Elimination Knockout."
                 right={
                   <SegmentedControl<TrackMultiplayerMode>
                     ariaLabel="Track multiplayer mode"
@@ -761,7 +797,7 @@ export const Lobby: React.FC<LobbyProps> = ({
                         disabled: !isHost,
                       },
                       {
-                        value: 'GRAND_PRIX_CUP',
+                        value: 'GRAND_PRIX_RACE',
                         label: 'Grand Prix',
                         disabled: !isHost,
                       },
@@ -771,7 +807,11 @@ export const Lobby: React.FC<LobbyProps> = ({
                         disabled: !isHost,
                       },
                     ]}
-                    value={room.trackRules.mode}
+                    value={
+                      room.trackRules.mode === 'GRAND_PRIX_CUP'
+                        ? 'GRAND_PRIX_RACE'
+                        : room.trackRules.mode
+                    }
                     onChange={(mode) =>
                       onUpdateRules({ trackRules: { mode } })
                     }
@@ -779,29 +819,74 @@ export const Lobby: React.FC<LobbyProps> = ({
                 }
               />
 
-              <GroupedRow
-                label="Official Circuit"
-                description="12 handcrafted tracks across Alpine, Desert, Nordic, and Twilight biomes."
-                right={
-                  <select
-                    aria-label="Official circuit selection"
-                    disabled={!isHost}
-                    value={room.trackRules.trackId}
-                    onChange={(e) =>
-                      onUpdateRules({
-                        trackRules: { trackId: e.target.value },
-                      })
-                    }
-                    className="h-9 px-3 rounded-[10px] bg-[var(--studio-secondary)] text-xs font-medium text-[var(--studio-ink)] border border-[var(--studio-hairline)] disabled:opacity-60"
+              <div className="px-5 py-4">
+                <TrackCarousel
+                  selectedTrackId={room.trackRules.trackId}
+                  disabled={!isHost}
+                  compact
+                  onSelectTrack={(trackId) =>
+                    onUpdateRules({ trackRules: { trackId } })
+                  }
+                />
+              </div>
+
+              <div className="px-5 py-3.5 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="lobby-trk1-input"
+                    className="text-xs font-medium text-[var(--studio-ink-2)]"
                   >
-                    {TRACK_REGISTRY.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} · {t.biome} ({t.difficulty})
-                      </option>
-                    ))}
-                  </select>
-                }
-              />
+                    Custom Track Share Code (TRK1-...)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {room.trackRules.trackId.startsWith('TRK1-') ? (
+                      <span className="text-[11px] font-medium text-[#34C759]">
+                        Custom TRK1 circuit active
+                      </span>
+                    ) : null}
+                    {onOpenTrackEditor ? (
+                      <Button
+                        size="sm"
+                        variant="tinted"
+                        onClick={() => {
+                          soundFx.playUiClick();
+                          onOpenTrackEditor();
+                        }}
+                      >
+                        Open 3D Track Editor
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="lobby-trk1-input"
+                    type="text"
+                    disabled={!isHost}
+                    value={trk1Draft}
+                    onChange={(e) => setTrk1Draft(e.target.value)}
+                    placeholder="Paste TRK1-... share code to race custom 3D circuit in room"
+                    className="h-9 flex-1 px-3 rounded-[10px] bg-[var(--studio-canvas)] border border-[var(--studio-hairline)] font-mono text-xs text-[var(--studio-ink)] disabled:opacity-50"
+                  />
+                  {isHost ? (
+                    <Button
+                      size="sm"
+                      variant="tinted"
+                      disabled={!trk1Draft.trim().startsWith('TRK1-')}
+                      onClick={() => {
+                        const trimmed = trk1Draft.trim();
+                        if (trimmed.startsWith('TRK1-')) {
+                          onUpdateRules({
+                            trackRules: { trackId: trimmed },
+                          });
+                        }
+                      }}
+                    >
+                      Apply TRK1
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
 
               <GroupedRow
                 label="Session Duration"
@@ -882,8 +967,18 @@ export const Lobby: React.FC<LobbyProps> = ({
                 Cancel Countdown ({countdownSecLeft ?? 3}s)
               </Button>
             ) : room.selectedGame === 'sketch' ? (
-              <Button variant="tinted" size="lg" disabled>
-                <span>Sketch — coming soon</span>
+              <Button
+                variant="filled"
+                size="lg"
+                disabled={connectedPlayersCount < 2}
+                onClick={() => onStartOrCancelCountdown('start')}
+              >
+                <Play className="w-4 h-4" strokeWidth={1.75} />
+                <span>
+                  {connectedPlayersCount < 2
+                    ? 'Need 2+ Players for Sketch'
+                    : `Start Sketch (${connectedPlayersCount}P)`}
+                </span>
               </Button>
             ) : (
               <Button

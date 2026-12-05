@@ -6,6 +6,8 @@ const require = createRequire(import.meta.url);
 const pwPaths = [
   '/usr/local/share/bun-global/node_modules/playwright-core',
   '/root/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core',
+  path.resolve(process.cwd(), 'node_modules/playwright-core'),
+  path.resolve(process.cwd(), 'node_modules/playwright'),
 ];
 
 let playwright = null;
@@ -16,21 +18,39 @@ for (const p of pwPaths) {
   }
 }
 if (!playwright) {
-  throw new Error('Could not locate playwright-core');
+  try {
+    playwright = require('playwright-core');
+  } catch {
+    throw new Error('Could not locate playwright-core');
+  }
 }
 
-const CHROME_EXEC =
-  '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell';
+const CHROME_CANDIDATES = [
+  process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell',
+  '/usr/bin/chromium',
+  '/usr/bin/google-chrome',
+].filter(Boolean);
 
-const outDir = path.resolve(process.cwd(), 'artifacts/screenshots');
-fs.mkdirSync(outDir, { recursive: true });
+const chromeExec = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
 
-const mode = process.argv[2] || 'phase1';
+const verifyDir = path.resolve(process.cwd(), 'artifacts/verify');
+fs.mkdirSync(verifyDir, { recursive: true });
+
+const trackId = process.argv[2] || 'ardennes_pines';
 const baseUrl = process.argv[3] || 'http://127.0.0.1:3000';
 
+const FIVE_CIRCUIT_STRESS_SEQUENCE = [
+  'ardennes_pines',
+  'lombardy_temple',
+  'riviera_harbor',
+  'mie_figure_eight',
+  'marina_nocturne',
+  'ardennes_pines',
+];
+
 async function main() {
-  const browser = await playwright.chromium.launch({
-    executablePath: CHROME_EXEC,
+  const launchOpts = {
     headless: true,
     args: [
       '--use-gl=angle',
@@ -39,7 +59,12 @@ async function main() {
       '--ignore-gpu-blocklist',
       '--no-sandbox',
     ],
-  });
+  };
+  if (chromeExec) {
+    launchOpts.executablePath = chromeExec;
+  }
+
+  const browser = await playwright.chromium.launch(launchOpts);
 
   try {
     const context = await browser.newContext({
@@ -51,60 +76,96 @@ async function main() {
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e)));
 
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 20000 });
-    await page.waitForTimeout(800);
+    const directUrl = `${baseUrl.replace(/\/$/, '')}/?verifyTrack=${encodeURIComponent(trackId)}&bot=1`;
+    await page.goto(directUrl, { waitUntil: 'domcontentloaded', timeout: 25000 });
 
-    // Click launch button
-    const launchBtn = page.locator('text=Launch 3D Track Now').first();
-    if (await launchBtn.isVisible()) {
-      await launchBtn.click();
-    } else {
-      const altBtn = page.locator('text=Time Trial').first();
-      if (await altBtn.isVisible()) await altBtn.click();
-    }
-
-    await page.waitForSelector('canvas', { timeout: 15000 });
-    await page.waitForTimeout(1600);
-
-    const shotPath = path.join(outDir, `${mode}_start.png`);
-    await page.screenshot({ path: shotPath });
-
-    // Check asphalt-coloured pixels in lower half of the canvas
-    const asphaltStats = await page.evaluate(() => {
-      const canvas = document.querySelector('canvas');
-      if (!canvas) return { ok: false, reason: 'no canvas' };
-      const w = canvas.width;
-      const h = canvas.height;
-      // Read via 2D drawImage from WebGL canvas (or check preserveDrawingBuffer)
-      const tmp = document.createElement('canvas');
-      tmp.width = 160;
-      tmp.height = 90;
-      const ctx = tmp.getContext('2d');
-      if (!ctx) return { ok: false, reason: 'no 2d ctx' };
-      ctx.drawImage(canvas, 0, 0, 160, 90);
-      const data = ctx.getImageData(0, 45, 160, 45).data;
-      let asphaltPixels = 0;
-      let total = 160 * 45;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
-        const lum = (r + g + b) / 3;
-        if (lum >= 22 && lum <= 135 && maxDiff <= 28) {
-          asphaltPixels += 1;
-        }
-      }
-      return {
-        ok: true,
-        w,
-        h,
-        asphaltPixels,
-        asphaltRatio: +(asphaltPixels / total).toFixed(3),
-      };
+    await page.waitForSelector('canvas', { timeout: 20000 });
+    await page.waitForFunction(() => Boolean(window.__TRACK_VERIFY__), null, {
+      timeout: 15000,
     });
 
-    console.log(JSON.stringify({ mode, shotPath, asphaltStats, errors }, null, 2));
+    // 1. Frame-1 Start Grid Screenshot
+    await page.evaluate(() => {
+      window.__TRACK_VERIFY__?.setAutoPilotBot?.(false);
+      window.__TRACK_VERIFY__?.teleportToU(0.0);
+    });
+    await page.waitForTimeout(350);
+    const frame1Shot = path.join(verifyDir, `${trackId}_frame1.png`);
+    await page.screenshot({ path: frame1Shot });
+
+    // 2. Bot Driving into Corner Screenshot (?bot=1 active)
+    await page.evaluate(() => {
+      window.__TRACK_VERIFY__?.teleportToU(0.22);
+      window.__TRACK_VERIFY__?.setAutoPilotBot?.(true);
+    });
+    await page.waitForTimeout(1400);
+    const cornerShot = path.join(verifyDir, `${trackId}_corner.png`);
+    await page.screenshot({ path: cornerShot });
+
+    const desktopMetrics = await page.evaluate(() =>
+      window.__TRACK_VERIFY__?.getMetrics()
+    );
+
+    // 3. Mobile Landscape (844x390) Screenshot
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(600);
+    const mobileShot = path.join(verifyDir, `${trackId}_mobile.png`);
+    await page.screenshot({ path: mobileShot });
+
+    // Restore desktop viewport for 5-circuit GPU memory disposal stress test
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(300);
+
+    const memorySnapshots = [];
+    for (const nextId of FIVE_CIRCUIT_STRESS_SEQUENCE) {
+      await page.evaluate((id) => {
+        window.__TRACK_VERIFY__?.loadTrack(id);
+      }, nextId);
+      await page.waitForTimeout(650);
+      const stats = await page.evaluate(() =>
+        window.__TRACK_VERIFY__?.getStats()
+      );
+      if (stats) {
+        memorySnapshots.push(stats);
+      }
+    }
+
+    const baselineSnap = memorySnapshots[0] || { geometries: 0, textures: 0 };
+    const finalSnap =
+      memorySnapshots[memorySnapshots.length - 1] || baselineSnap;
+    const geometryDelta = Math.abs(
+      finalSnap.geometries - baselineSnap.geometries
+    );
+    const textureDelta = Math.abs(finalSnap.textures - baselineSnap.textures);
+
+    const report = {
+      timestamp: new Date().toISOString(),
+      directUrl,
+      trackId,
+      botEnabled: true,
+      screenshots: {
+        frame1: frame1Shot,
+        corner: cornerShot,
+        mobile: mobileShot,
+      },
+      desktopMetrics,
+      gpuMemoryDisposalAudit: {
+        sequence: FIVE_CIRCUIT_STRESS_SEQUENCE,
+        snapshots: memorySnapshots,
+        baselineGeometries: baselineSnap.geometries,
+        finalGeometries: finalSnap.geometries,
+        geometryDelta,
+        baselineTextures: baselineSnap.textures,
+        finalTextures: finalSnap.textures,
+        textureDelta,
+        passedWithinPlusMinus2: geometryDelta <= 2 && textureDelta <= 2,
+      },
+      pageErrors: errors,
+    };
+
+    const reportPath = path.join(verifyDir, 'verify-report.json');
+    fs.writeFileSync(reportPath, JSON.stringify(report, null, 2), 'utf8');
+    console.log(JSON.stringify(report, null, 2));
   } finally {
     await browser.close();
   }

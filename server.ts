@@ -297,6 +297,7 @@ export async function createStudioServer(
       avatar: { ...DEFAULT_SERVER_AVATAR },
       roomCode: null,
       lastPongMs: Date.now(),
+      lastLeftTrackAtMs: null,
     };
 
     activeSessions.set(connId, session);
@@ -500,6 +501,16 @@ export async function createStudioServer(
 
       if (msg.t === 'chat:send') {
         roomRegistry.handleChatSend(session, msg.text);
+        return;
+      }
+
+      if (msg.t === 'sketch:ops') {
+        roomRegistry.handleSketchOps(session, msg.ops);
+        return;
+      }
+
+      if (msg.t === 'track:event') {
+        roomRegistry.handleTrackEvent(session, msg);
         return;
       }
     });

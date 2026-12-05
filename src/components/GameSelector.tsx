@@ -1,14 +1,21 @@
 import React, { useState } from 'react';
-import { Compass, Film, PenTool } from 'lucide-react';
+import { Compass, Film, Flag, Layers, Palette, PenTool, Timer } from 'lucide-react';
 import type { StudioGameId } from '../shared/protocol.ts';
+import { DEFAULT_TRACK_ID } from '../shared/trackRegistry.ts';
 import { triggerHaptic } from '../services/haptics.ts';
 import { soundFx } from '../services/soundFx.ts';
 import { GameErrorBoundary } from '../ui/primitives.tsx';
+import { TrackCarousel } from './TrackCarousel.tsx';
 
 export interface GameSelectorProps {
   readonly selectedGame: StudioGameId;
+  readonly selectedTrackId?: string;
+  readonly onSelectTrackId?: (trackId: string) => void;
   readonly onSelectGame: (game: StudioGameId) => void;
-  readonly onLaunchSoloTrack?: () => void;
+  readonly onLaunchSoloTrack?: (mode?: 'quick_race' | 'time_trial') => void;
+  readonly onOpenGarage?: () => void;
+  readonly onOpenTrackEditor?: () => void;
+  readonly onLaunchSoloSketch?: () => void;
   /**
    * Per docs/AUDIT.md & P0 decision, the TFI launcher card stays hidden until
    * `src/games/tfi/*` modules are present in the workspace.
@@ -87,8 +94,13 @@ const ParallaxCard: React.FC<{
 
 export const GameSelector: React.FC<GameSelectorProps> = ({
   selectedGame,
+  selectedTrackId = DEFAULT_TRACK_ID,
+  onSelectTrackId,
   onSelectGame,
   onLaunchSoloTrack,
+  onOpenGarage,
+  onOpenTrackEditor,
+  onLaunchSoloSketch,
   tfiAvailable = false,
   onLaunchTfi,
 }) => {
@@ -154,15 +166,44 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
                 <span className="tabular-nums">2–12 Players · 60 Hz Ink</span>
               </div>
               <h3 className="text-xl font-semibold tracking-[-0.03em] text-[var(--studio-ink)] mt-2">
-                Procreate-Grade Drawing &amp; Guessing
+                Live Drawing &amp; Guessing Studio
               </h3>
               <p className="text-xs sm:text-sm text-[var(--studio-ink-2)] mt-1.5 leading-relaxed">
-                Dual-layer non-compounding brush engine, shape snap, scanline flood fill, 5 modes, and 5× time-lapse replays.
+                Smooth Bezier ink, curated studio palette, server-authoritative secret prompts, close-guess feedback, and PNG export.
               </p>
             </div>
 
-            <div className="text-xs font-medium text-[var(--studio-ink-2)]">
-              Sketch — coming soon
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="text-xs font-medium text-[var(--studio-blue)]">
+                {selectedGame === 'sketch'
+                  ? 'Selected for next room'
+                  : 'Select for multiplayer'}
+              </div>
+              {onLaunchSoloSketch ? (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic('select');
+                    soundFx.playUiClick();
+                    onLaunchSoloSketch();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      triggerHaptic('select');
+                      soundFx.playUiClick();
+                      onLaunchSoloSketch();
+                    }
+                  }}
+                  className="min-h-[34px] px-3 rounded-[10px] bg-[var(--studio-ink)] text-[var(--studio-surface)] text-xs font-semibold inline-flex items-center gap-1.5 transition-transform active:scale-[0.97] cursor-pointer"
+                >
+                  <PenTool className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Free-Draw</span>
+                </span>
+              ) : null}
             </div>
           </div>
         </ParallaxCard>
@@ -211,43 +252,113 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
                   <Compass className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>Track Architecture</span>
                 </span>
-                <span className="tabular-nums">2–8 Players · 120 Hz Physics</span>
+                <span className="tabular-nums">1–8 Players · 120 Hz Physics</span>
               </div>
               <h3 className="text-xl font-semibold tracking-[-0.03em] text-[var(--studio-ink)] mt-2">
-                120 Hz Time-Trial Racing &amp; 3D Editor
+                Open-Wheel Circuit Racing
               </h3>
               <p className="text-xs sm:text-sm text-[var(--studio-ink-2)] mt-1.5 leading-relaxed">
-                4-wheel raycast suspension, 12 official tracks across 4 natural-light biomes, multi-ghosts, and TRK1 share codes.
+                12 real-inspired F1 circuits across 4 natural-light biomes, sculpted open-wheel cars, 3D Garage, 3D Track Editor, and live multiplayer.
               </p>
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="text-xs font-medium text-[var(--studio-blue)]">
                 {selectedGame === 'track'
-                  ? 'Selected for Room Launch'
+                  ? 'Selected for Room'
                   : 'Select Track'}
               </div>
               {onLaunchSoloTrack ? (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    triggerHaptic('select');
-                    soundFx.playUiClick();
-                    onLaunchSoloTrack();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
+                <div className="flex flex-wrap items-center gap-2">
+                  {onOpenTrackEditor ? (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('select');
+                        soundFx.playUiClick();
+                        onOpenTrackEditor();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenTrackEditor();
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity whitespace-nowrap"
+                    >
+                      <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Track Editor</span>
+                    </span>
+                  ) : null}
+                  {onOpenGarage ? (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('select');
+                        soundFx.playUiClick();
+                        onOpenGarage();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenGarage();
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity whitespace-nowrap"
+                    >
+                      <Palette className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Garage</span>
+                    </span>
+                  ) : null}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
                       e.stopPropagation();
-                      onLaunchSoloTrack();
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-[10px] bg-[var(--studio-primary-bg)] text-[var(--studio-primary-ink)] text-xs font-semibold hover:opacity-90 transition-opacity"
-                >
-                  Launch 3D Track Now →
-                </span>
+                      triggerHaptic('select');
+                      soundFx.playUiClick();
+                      onLaunchSoloTrack('time_trial');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onLaunchSoloTrack('time_trial');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity whitespace-nowrap"
+                  >
+                    <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Time Trial</span>
+                  </span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('select');
+                      soundFx.playUiClick();
+                      onLaunchSoloTrack('quick_race');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onLaunchSoloTrack('quick_race');
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-[10px] bg-[var(--studio-primary-bg)] text-[var(--studio-primary-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity whitespace-nowrap"
+                  >
+                    <Flag className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Quick Race</span>
+                  </span>
+                </div>
               ) : null}
             </div>
           </div>
@@ -290,6 +401,19 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
           </GameErrorBoundary>
         ) : null}
       </div>
+
+      {/* Visual SVG-Minimap Circuit Carousel for immediate solo or room selection */}
+      {selectedGame === 'track' && onSelectTrackId ? (
+        <div className="rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] p-5 mt-1">
+          <TrackCarousel
+            selectedTrackId={selectedTrackId}
+            onSelectTrack={(id) => {
+              soundFx.playUiClick();
+              onSelectTrackId(id);
+            }}
+          />
+        </div>
+      ) : null}
     </section>
   );
 };

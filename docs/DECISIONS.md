@@ -1,13 +1,30 @@
-# Studio Arcade — Architectural & Product Decisions (`docs/DECISIONS.md`)
+# Studio Arcade — Engineering & Design Decisions
 
-1. **P0 Scope Discipline**: Implemented strict Phase P0 only (Foundation, Protocol, WebSocket Server, minimal Studio Glass room/chat workbench with `<details>` disposable-probe checks, and Vitest suite). Deferred P1+ design-system primitives (sheets, drawers, mobile tab bars, hub cards) to Phase P1.
-2. **TFI Launcher Handling**: Audited `/src` and confirmed `/src/games/tfi/*` is absent in the initial workspace; wrapped the TFI slot in `GameErrorBoundary` in `GameSelector.tsx` and kept `tfiAvailable = false` by default rather than inventing placeholder files.
-3. **32-Byte Aligned Binary Car Transform Frame**: Upgraded the binary car transform frame from 28 bytes to **32 bytes** (`u8 opcode`, `u8 playerIdx`, `u8 flags`, `u8 reserved=0`, `u16 seq`, `u16 timestamp`, `3×f32 pos`, `3×i16 smallest-three quat`, `u16 speed`, `u8 cp`, `u8 lap`, `i8 steer`, `u8 throttle+brake`) for natural 4-byte alignment, explicit sender simulation timestamp (`ms mod 65536`), wrap-aware 16-bit sequence validation, world coordinate bounds (`X/Z ±2000 m`, `Y -50..500 m`), and quaternion squared-norm check (`<= 1.0005`). Updated all references in `docs/SPEC.md` and `docs/PROTOCOL.md`.
-4. **Single Transport Ceiling (`WS_MAX_PAYLOAD = 32 KB`)**: Configured `ws` `maxPayload` to `32768` bytes and centralized per-type caps in `MESSAGE_TYPE_CAPS` with future phase message types (`sketch:keyframe` 512 KB, `track:submit` 64 KB, etc.) declared as disabled entries (`enabledInP0: false`) until their target phases.
-5. **Cloned-Tab Deduplication via Web Locks & Close Code `4002`**: Added per-tab `sessionStorage` identity guarded by `navigator.locks.request('studio-arcade:identity:<playerId>', { ifAvailable: true })` so browser-duplicated tabs automatically mint a fresh `playerId`. When a session is superseded (`4002`), the client pauses auto-reconnect and presents `"This session is open in another tab"` with `"Use this tab"`.
-6. **Per-Connection Generation Guards**: Tagged every socket session with a monotonic server generation number so late `close`/`error` callbacks from a superseded socket never trigger grace timers, seat eviction, or host migration on a seat already claimed by a newer socket.
-7. **Trusted Proxy IP Extraction**: Implemented `extractTrustedClientIp` selecting the Nth entry from the right of `X-Forwarded-For` (`N = TRUST_PROXY_HOPS`, defaulting to `0` which ignores the header and uses `socket.remoteAddress`).
-8. **Lint Script Transparency**: Kept `"lint": "tsc --noEmit"` in `package.json` because ESLint is not pre-installed in the baseline repository and AI Studio's platform verification runs `npm run lint`; documented transparently in `docs/STATUS.md`.
-9. **Zero-Flash Light & Obsidian Theme Script (P1)**: Injected an inline pre-paint script in `index.html` reading `localStorage.getItem('studio-arcade:theme')` (`'light' | 'dark' | 'auto'`, default `'light'`) and setting `document.documentElement.dataset.theme` and `style.colorScheme` before first paint to eliminate white flash on reload.
-10. **Cooperative Client-Enforced Sketch Spoiler Shield & Pre-Prompt Microphone Sheet (P1)**: Documented explicitly in `DynamicVoicePill.tsx` UI and `docs/STATUS.md` that Sketch Spoiler Shield (muting solved players and the active drawer for unsolved guessers) is cooperative and client-enforced via per-peer Web Audio `GainNode` routing. Added an explanatory in-app `Sheet` before invoking `navigator.mediaDevices.getUserMedia` so users understand why microphone permission is requested.
-11. **3D Track Racing Launch & 1-Player Solo Room Support**: Enabled Track (`selectedGame === 'track'`) to launch both immediately from the Hub (`"Launch 3D Track Now →"`) and from any Room Lobby with `1–8` players after the 3-2-1 countdown (`phase === 'IN_GAME'`), mounting `<TrackGame />` with 12 official 3D circuits across 4 biomes, 120 Hz 4-wheel raycast suspension physics, Personal Best ghost replay, and 20 Hz 32-byte binary multiplayer car transform broadcast.
+## D1. Vertex-Colored Geometry Merging for Open-Wheel Cars
+- **Problem:** Initial multi-mesh open-wheel car (`~38` child meshes × 6 cars) produced `313` draw calls on Low quality.
+- **Decision:** Merged all 24 static chassis, wing, sidepod, halo, and helmet meshes into 1 vertex-colored `BufferGeometry` per car, and merged each wheel's tyre + rim + compound sidewall ring into 1 mesh per wheel. Also converted the 5 Start Gantry light pods to a single `InstancedMesh` with per-instance colors.
+- **Result:** Cut live 6-car grid draw calls from `313` to `82–88` while keeping `< 1,600` triangles per car and full wheel steering/spinning, DRS flap animation, and brake lamp glow.
+
+## D2. Single Source of Truth for 14 Circuits (`circuitBlueprints.ts` -> `trackRegistry.ts`)
+- **Decision:** Authored all 14 distinct circuit layouts in pure TypeScript with zero Three.js imports so Hub, Lobby, `TrackCarousel`, server validation, and 3D compilation share identical circuit IDs, lengths, elevation profiles, corner callouts, medal brackets, and SVG minimap outlines.
+- **Safety:** Removed trademarked racing terms (`Grand Prix`, `F1`, `FIA`) from user-facing strings while keeping unmistakable circuit flow archetypes.
+
+## D3. Upward-Only Winding & Carved Terrain Clearance
+- **Decision:** Enforced counter-clockwise upward triangle winding (`normal.y > 0`) on all road and kerb ribbons in `trackGeometry.ts` verified by automated Vitest assertions across all 14 circuits. Lowered carved heightfield terrain clearance to `-0.52 m` under the roadbed (dropping further under bridge decks) so zero grass triangles clip inner kerbs on steep crests even at Low terrain grid resolution.
+
+## D4. Modern Three.js Pipeline & Zero Per-Frame Allocations
+- **Decision:** Used `THREE.PCFShadowMap` with texel-snapped car-following shadow frustum (avoiding deprecated `PCFSoftShadowMap`), `performance.now()` fixed-step 120 Hz accumulator (avoiding `THREE.Clock`), `RoomEnvironment` PMREM reflections on hardware GPUs (skipped automatically on software SwiftShader), pre-allocated scratch `Vector3`/`Quaternion` instances, and `12 Hz` throttled React HUD snapshots with zero `backdrop-filter` over the WebGL canvas.
+
+## D5. Lazy Code Splitting for `< 200 KB` Hub Entry
+- **Decision:** Loaded `TrackGame` and `SketchGame` via `React.lazy` and isolated Three.js in `vendor-three` via Vite `manualChunks`. This reduced initial Hub entry JS from `342.57 kB` gzipped to under `200 kB` gzipped.
+
+## D6. Server-Authoritative Sketch Engine (`server/sketchEngine.ts`)
+- **Decision:** Kept the secret word strictly server-side, sending the plaintext word only to the active drawer (`sketch:drawer_word`) and masked underscores (`_ _ _`) to guessers (`sketch:round_state`). Room chat messages are intercepted during active Sketch rounds to detect exact matches (awarding speed-scaled points to guesser and drawer) and near-matches (`Levenshtein <= 1`, sending a private "Close guess" hint) without leaking the answer into public chat.
+
+## D7. Deterministic 120 Hz Raycast Suspension + Welded Ribbon Solver (`F1PhysicsEngine.ts` & `LoopController.ts`)
+- **Choice:** Implemented a pure-TypeScript deterministic 4-wheel raycast suspension, Pacejka-inspired lateral slip, and speed-squared aerodynamic downforce solver directly coupled to the welded `PhysicsRibbonData` (`sampleSurfaceAt`) rather than loading `@dimforge/rapier3d-compat` WASM.
+- **Rationale:**
+  1. **Zero WASM cold-start penalty:** Avoids ~2.5 MB WASM bundle download and async init stall on mobile networks while keeping Hub entry JS under 200 KB gzipped.
+  2. **100% cross-device & headless Node determinism:** Identical 120 Hz `FIXED_DT = 1/120` stepping across Chrome, Safari, mobile GPUs, and Vitest Node automated physics tests with zero per-frame allocations (`MAX_SUBSTEPS = 8` + `alpha` transform interpolation).
+  3. **Zero seam/tunneling artifacts:** Direct continuous clamping against the welded ribbon prevents kerb-seam snags and 200+ km/h barrier tunneling while enabling frictionless wall-flow (`friction = 0.0`, `restitution = 0.08`), banked bowl clamping (`North Sea Bowl`), and decoupled sprung visual weight transfer (squat/dive/roll).
+

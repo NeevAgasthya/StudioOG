@@ -56,16 +56,44 @@ function safeSetStorage(storage: Storage | undefined, key: string, value: string
   }
 }
 
+function loadSavedCarPaintHex(loc: Storage | undefined): string | undefined {
+  const raw = safeGetStorage(loc, 'studio-arcade:track:car-cosmetics:v1');
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { paintHex?: unknown };
+    if (
+      typeof parsed?.paintHex === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(parsed.paintHex)
+    ) {
+      return parsed.paintHex;
+    }
+  } catch {
+    // Ignore malformed car cosmetic cache
+  }
+  return undefined;
+}
+
 function loadSavedAvatar(loc: Storage | undefined): AvatarConfig {
+  const paintHex = loadSavedCarPaintHex(loc);
   const raw = safeGetStorage(loc, LOCAL_AVATAR_KEY);
-  if (!raw) return { ...DEFAULT_AVATAR_CONFIG };
+  if (!raw) {
+    return paintHex
+      ? { ...DEFAULT_AVATAR_CONFIG, carPaintHex: paintHex }
+      : { ...DEFAULT_AVATAR_CONFIG };
+  }
   try {
     const parsed = AvatarConfigSchema.safeParse(JSON.parse(raw));
-    if (parsed.success) return parsed.data;
+    if (parsed.success) {
+      return !parsed.data.carPaintHex && paintHex
+        ? { ...parsed.data, carPaintHex: paintHex }
+        : parsed.data;
+    }
   } catch {
     // Ignore invalid stored avatar JSON
   }
-  return { ...DEFAULT_AVATAR_CONFIG };
+  return paintHex
+    ? { ...DEFAULT_AVATAR_CONFIG, carPaintHex: paintHex }
+    : { ...DEFAULT_AVATAR_CONFIG };
 }
 
 function tryHoldIdentityWebLock(playerId: string): Promise<boolean> {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Clock,
@@ -17,8 +17,9 @@ import {
 import { DynamicVoicePill } from './components/DynamicVoicePill.tsx';
 import { EntryScreen } from './components/EntryScreen.tsx';
 import { GameSelector } from './components/GameSelector.tsx';
-import { Lobby } from './components/Lobby.tsx';
-import { TrackGame } from './games/track/TrackGame.tsx';
+import type { TrackRaceMode } from './games/track/TrackGame.tsx';
+import { DEFAULT_TRACK_ID, isValidTrackId } from './shared/trackRegistry.ts';
+
 import {
   type AudioBusLevels,
   soundFx,
@@ -28,7 +29,10 @@ import {
   type ResolvedTheme,
   themeController,
 } from './services/theme.ts';
-import { StudioVoiceEngine } from './services/voiceEngine.ts';
+import {
+  StudioVoiceEngine,
+  type VoiceEngineSnapshot,
+} from './services/voiceEngine.ts';
 import {
   type StudioClientSnapshot,
   StudioWsClient,
@@ -41,24 +45,115 @@ import {
   Slider,
 } from './ui/primitives.tsx';
 
+async function importWithRetry<T>(
+  importer: () => Promise<T>,
+  retries = 2
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await importer();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries) {
+        await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+}
+
+const LazyTrackGame = lazy(() =>
+  importWithRetry(() => import('./games/track/TrackGame.tsx'))
+);
+const LazyGarageView = lazy(() =>
+  importWithRetry(() => import('./games/track/garage/GarageView.tsx'))
+);
+const LazyTrackEditorView = lazy(() =>
+  importWithRetry(() => import('./games/track/editor/TrackEditorView.tsx'))
+);
+const LazySketchGame = lazy(() =>
+  importWithRetry(() => import('./games/sketch/SketchGame.tsx'))
+);
+const LazyLobby = lazy(() =>
+  importWithRetry(() =>
+    import('./components/Lobby.tsx').then((m) => ({ default: m.Lobby }))
+  )
+);
+
+const StudioLazyFallback: React.FC<{
+  readonly title: string;
+  readonly onRetry: () => void;
+}> = ({ title, onRetry }) => (
+  <div className="w-full h-[calc(100dvh-5rem)] rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] flex flex-col items-center justify-center gap-4 p-6 text-center">
+    <div className="text-sm font-medium text-[var(--studio-ink)]">{title}</div>
+    <div className="w-48 h-1.5 rounded-full bg-[var(--studio-secondary)] overflow-hidden">
+      <div className="h-full w-2/3 rounded-full bg-[var(--studio-blue)] animate-pulse" />
+    </div>
+    <button
+      type="button"
+      onClick={onRetry}
+      className="min-h-[34px] px-3.5 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink-2)] hover:text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5"
+    >
+      <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+      <span>Retry Load</span>
+    </button>
+  </div>
+);
+
 export default function App() {
   const clientRef = useRef<StudioWsClient | null>(null);
   const voiceRef = useRef<StudioVoiceEngine | null>(null);
 
+  const [urlQueryConfig] = useState(() => {
+    if (typeof window === 'undefined') {
+      return {
+        roomCode: '',
+        verifyTrackId: null as string | null,
+        autoPilotBot: false,
+      };
+    }
+    const params = new URLSearchParams(window.location.search);
+    const rawVerifyTrack = params.get('verifyTrack');
+    const verifyTrackId =
+      rawVerifyTrack && isValidTrackId(rawVerifyTrack)
+        ? rawVerifyTrack
+        : rawVerifyTrack
+          ? DEFAULT_TRACK_ID
+          : null;
+    return {
+      roomCode: params.get('room') || '',
+      verifyTrackId,
+      autoPilotBot: params.get('bot') === '1' || params.get('bot') === 'true',
+    };
+  });
+
   const [snapshot, setSnapshot] = useState<StudioClientSnapshot | null>(null);
+  const [voiceSnap, setVoiceSnap] = useState<VoiceEngineSnapshot | undefined>(
+    undefined
+  );
   const [selectedHubGame, setSelectedHubGame] =
     useState<StudioGameId>('track');
-  const [soloTrackActive, setSoloTrackActive] = useState(false);
+  const [soloTrackActive, setSoloTrackActive] = useState<boolean>(
+    () => urlQueryConfig.verifyTrackId !== null
+  );
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [trackEditorOpen, setTrackEditorOpen] = useState(false);
+  const [soloSketchActive, setSoloSketchActive] = useState(false);
+  const [soloTrackId, setSoloTrackId] = useState<string>(
+    () => urlQueryConfig.verifyTrackId ?? DEFAULT_TRACK_ID
+  );
+  const [soloTrackMode, setSoloTrackMode] = useState<TrackRaceMode>(() =>
+    urlQueryConfig.verifyTrackId !== null ? 'time_trial' : 'quick_race'
+  );
+  const [lazyLoadKey, setLazyLoadKey] = useState(0);
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() =>
     themeController.getResolvedTheme()
   );
   const [audioLevels, setAudioLevels] = useState<AudioBusLevels>(() =>
     soundFx.getLevels()
   );
-  const [urlInitialCode] = useState(() => {
-    if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('room') || '';
-  });
+  const urlInitialCode = urlQueryConfig.roomCode;
 
   useEffect(() => {
     return themeController.subscribe((_pref, resolved) => {
@@ -79,6 +174,11 @@ export default function App() {
       wsClient.subscribe((nextSnap) => {
         if (mounted) {
           setSnapshot(nextSnap);
+        }
+      });
+      voiceEngine.subscribe((nextVoice) => {
+        if (mounted) {
+          setVoiceSnap(nextVoice);
         }
       });
     });
@@ -272,7 +372,19 @@ export default function App() {
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-[1200px] w-full mx-auto px-6 py-8 flex flex-col gap-6">
+      <main
+        className={`flex-1 max-w-[1200px] w-full mx-auto flex flex-col gap-6 ${
+          garageOpen ||
+          trackEditorOpen ||
+          soloTrackActive ||
+          soloSketchActive ||
+          (activeRoom?.phase === 'IN_GAME' &&
+            (activeRoom.selectedGame === 'track' ||
+              activeRoom.selectedGame === 'sketch'))
+            ? 'px-3 sm:px-6 py-3'
+            : 'px-6 py-8'
+        }`}
+      >
         {/* Close Code 4002 Superseded Session Notice */}
         {status === 'superseded' && (
           <section
@@ -342,20 +454,133 @@ export default function App() {
           </div>
         )}
 
-        {/* Solo Track 3D Arena OR Hub Entry + Game Selector OR Active Room (Track Arena / Lobby) */}
-        {soloTrackActive && !activeRoom ? (
+        {/* 3D Modular Track Editor OR Photo-Studio 3D Garage OR Solo Track 3D Arena OR Hub Entry + Game Selector OR Active Room */}
+        {trackEditorOpen && activeRoom?.phase !== 'IN_GAME' ? (
           <GameErrorBoundary
+            key={`editor-${lazyLoadKey}`}
+            gameTitle="3D Track Editor"
+            onExitToHub={() => setTrackEditorOpen(false)}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading 3D Modular Track Editor..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyTrackEditorView
+                initialShareCode={
+                  soloTrackId.startsWith('TRK1-') ? soloTrackId : undefined
+                }
+                onExitEditor={() => setTrackEditorOpen(false)}
+                onLaunchTestDrive={(trk1ShareCode) => {
+                  setSoloTrackId(trk1ShareCode);
+                  if (
+                    activeRoom &&
+                    activeRoom.hostId === (snapshot?.playerId ?? '')
+                  ) {
+                    clientRef.current?.updateLobbyRules({
+                      trackRules: { trackId: trk1ShareCode },
+                    });
+                    setTrackEditorOpen(false);
+                  } else {
+                    setTrackEditorOpen(false);
+                    setSelectedHubGame('track');
+                    setSoloTrackMode('time_trial');
+                    setSoloTrackActive(true);
+                  }
+                  window.scrollTo({ top: 0, behavior: 'instant' });
+                }}
+              />
+            </Suspense>
+          </GameErrorBoundary>
+        ) : garageOpen && activeRoom?.phase !== 'IN_GAME' ? (
+          <GameErrorBoundary
+            key={`garage-${lazyLoadKey}`}
+            gameTitle="F1 Studio Garage"
+            onExitToHub={() => setGarageOpen(false)}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading F1 Studio Garage..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyGarageView
+                resolvedTheme={resolvedTheme}
+                onExitGarage={() => setGarageOpen(false)}
+                onLaunchRace={
+                  !activeRoom
+                    ? () => {
+                        setGarageOpen(false);
+                        setSelectedHubGame('track');
+                        setSoloTrackMode('quick_race');
+                        setSoloTrackActive(true);
+                        window.scrollTo({ top: 0, behavior: 'instant' });
+                      }
+                    : undefined
+                }
+                onCosmeticChange={(cfg) => {
+                  clientRef.current?.updateCarPaint(cfg.paintHex);
+                }}
+              />
+            </Suspense>
+          </GameErrorBoundary>
+        ) : soloTrackActive && !activeRoom ? (
+          <GameErrorBoundary
+            key={`track-${lazyLoadKey}`}
             gameTitle="Track Architecture"
             onExitToHub={() => setSoloTrackActive(false)}
           >
-            <TrackGame
-              initialTrackId="lightning-park"
-              laps={3}
-              isMultiplayer={false}
-              isHost={true}
-              selfPlayerId={snapshot?.playerId ?? 'solo-driver'}
-              onExitTrack={() => setSoloTrackActive(false)}
-            />
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading 3D Track Engine..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyTrackGame
+                initialTrackId={soloTrackId}
+                initialMode={soloTrackMode}
+                autoPilotBot={urlQueryConfig.autoPilotBot}
+                laps={3}
+                isMultiplayer={false}
+                isHost={true}
+                selfPlayerId={snapshot?.playerId ?? 'solo-driver'}
+                onChangeTrackId={(nextId) => setSoloTrackId(nextId)}
+                onOpenGarage={() => {
+                  setSoloTrackActive(false);
+                  setGarageOpen(true);
+                }}
+                onExitTrack={() => setSoloTrackActive(false)}
+              />
+            </Suspense>
+          </GameErrorBoundary>
+        ) : soloSketchActive && !activeRoom ? (
+          <GameErrorBoundary
+            key={`sketch-${lazyLoadKey}`}
+            gameTitle="Sketch Studio"
+            onExitToHub={() => setSoloSketchActive(false)}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading Sketch Studio..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazySketchGame
+                isMultiplayer={false}
+                isHost={true}
+                selfPlayerId={snapshot?.playerId ?? 'solo-artist'}
+                onExitSketch={() => setSoloSketchActive(false)}
+              />
+            </Suspense>
           </GameErrorBoundary>
         ) : !activeRoom ? (
           <div className="flex flex-col gap-8">
@@ -388,10 +613,29 @@ export default function App() {
 
             <GameSelector
               selectedGame={selectedHubGame}
+              selectedTrackId={soloTrackId}
+              onSelectTrackId={(id) => setSoloTrackId(id)}
               onSelectGame={(game) => setSelectedHubGame(game)}
-              onLaunchSoloTrack={() => {
+              onLaunchSoloTrack={(mode) => {
                 setSelectedHubGame('track');
+                setSoloTrackMode(mode ?? 'quick_race');
                 setSoloTrackActive(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onOpenGarage={() => {
+                setSelectedHubGame('track');
+                setGarageOpen(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onOpenTrackEditor={() => {
+                setSelectedHubGame('track');
+                setTrackEditorOpen(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onLaunchSoloSketch={() => {
+                setSelectedHubGame('sketch');
+                setSoloSketchActive(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
               }}
             />
           </div>
@@ -401,57 +645,124 @@ export default function App() {
             gameTitle="Track Architecture"
             onExitToHub={() => clientRef.current?.setLobbyStart('cancel')}
           >
-            <TrackGame
-              initialTrackId={activeRoom.trackRules.trackId}
-              laps={activeRoom.trackRules.laps}
-              isMultiplayer={true}
-              roomPhase={activeRoom.phase}
-              isHost={activeRoom.hostId === (snapshot?.playerId ?? '')}
-              selfPlayerId={snapshot?.playerId ?? ''}
-              players={activeRoom.players}
-              wsClient={clientRef.current}
-              onChangeTrackId={(trackId) => {
-                if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
-                  clientRef.current?.updateLobbyRules({
-                    trackRules: { trackId },
-                  });
+            <Suspense
+              fallback={
+                <div className="w-full h-[calc(100dvh-5rem)] rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] flex items-center justify-center text-sm text-[var(--studio-ink-2)]">
+                  Loading 3D Track Engine...
+                </div>
+              }
+            >
+              <LazyTrackGame
+                initialTrackId={activeRoom.trackRules.trackId}
+                initialMode="multiplayer"
+                multiplayerMode={activeRoom.trackRules.mode}
+                sessionMinutes={activeRoom.trackRules.sessionMinutes}
+                laps={activeRoom.trackRules.laps}
+                isMultiplayer={true}
+                roomPhase={activeRoom.phase}
+                matchSeq={activeRoom.matchSeq}
+                isHost={activeRoom.hostId === (snapshot?.playerId ?? '')}
+                selfPlayerId={snapshot?.playerId ?? ''}
+                players={activeRoom.players}
+                trackRaceState={snapshot?.trackRaceState ?? null}
+                voiceSnapshot={voiceSnap}
+                estimatedServerTimeMs={
+                  snapshot?.estimatedServerTimeMs ?? Date.now()
                 }
-              }}
-              onExitTrack={() => {
-                if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
-                  clientRef.current?.setLobbyStart('cancel');
-                } else {
-                  voiceRef.current?.disconnect();
-                  clientRef.current?.leaveRoom();
+                wsClient={clientRef.current}
+                onChangeTrackId={(trackId) => {
+                  if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
+                    clientRef.current?.updateLobbyRules({
+                      trackRules: { trackId },
+                    });
+                  }
+                }}
+                onExitTrack={() => {
+                  if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
+                    clientRef.current?.setLobbyStart('cancel');
+                  } else {
+                    voiceRef.current?.disconnect();
+                    clientRef.current?.leaveRoom();
+                  }
+                }}
+              />
+            </Suspense>
+          </GameErrorBoundary>
+        ) : activeRoom.phase === 'IN_GAME' &&
+          activeRoom.selectedGame === 'sketch' ? (
+          <GameErrorBoundary
+            gameTitle="Sketch Studio"
+            onExitToHub={() => clientRef.current?.setLobbyStart('cancel')}
+          >
+            <Suspense
+              fallback={
+                <div className="w-full h-[calc(100dvh-5rem)] rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] flex items-center justify-center text-sm text-[var(--studio-ink-2)]">
+                  Loading Sketch Studio...
+                </div>
+              }
+            >
+              <LazySketchGame
+                isMultiplayer={true}
+                isHost={activeRoom.hostId === (snapshot?.playerId ?? '')}
+                selfPlayerId={snapshot?.playerId ?? ''}
+                players={activeRoom.players}
+                chatHistory={activeRoom.chatHistory}
+                sketchRound={snapshot?.sketchRound ?? null}
+                sketchDrawerWord={snapshot?.sketchDrawerWord ?? null}
+                sketchWordChoices={snapshot?.sketchWordChoices ?? null}
+                sketchHint={snapshot?.sketchHint ?? null}
+                estimatedServerTimeMs={
+                  snapshot?.estimatedServerTimeMs ?? Date.now()
                 }
-              }}
-            />
+                wsClient={clientRef.current}
+                onSendChat={(text) => clientRef.current?.sendChat(text)}
+                onPlayAgain={() => clientRef.current?.setLobbyStart('start')}
+                onExitSketch={() => {
+                  if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
+                    clientRef.current?.setLobbyStart('cancel');
+                  } else {
+                    voiceRef.current?.disconnect();
+                    clientRef.current?.leaveRoom();
+                  }
+                }}
+              />
+            </Suspense>
           </GameErrorBoundary>
         ) : (
-          <Lobby
-            room={activeRoom}
-            selfPlayerId={snapshot?.playerId ?? ''}
-            estimatedServerTimeMs={
-              snapshot?.estimatedServerTimeMs ?? Date.now()
+          <Suspense
+            fallback={
+              <div className="w-full h-64 rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] flex items-center justify-center text-sm text-[var(--studio-ink-2)]">
+                Loading Studio Lobby...
+              </div>
             }
-            connected={status === 'connected'}
-            onLeaveRoom={() => {
-              voiceRef.current?.disconnect();
-              clientRef.current?.leaveRoom();
-            }}
-            onSetReady={(ready) => clientRef.current?.setReady(ready)}
-            onSelectGame={(game) => clientRef.current?.setLobbyGame(game)}
-            onUpdateRules={(rules) =>
-              clientRef.current?.updateLobbyRules(rules)
-            }
-            onStartOrCancelCountdown={(action) =>
-              clientRef.current?.setLobbyStart(action)
-            }
-            onModeratePlayer={(action, targetId) =>
-              clientRef.current?.moderatePlayer(action, targetId)
-            }
-            onSendChat={(text) => clientRef.current?.sendChat(text)}
-          />
+          >
+            <LazyLobby
+              room={activeRoom}
+              selfPlayerId={snapshot?.playerId ?? ''}
+              estimatedServerTimeMs={
+                snapshot?.estimatedServerTimeMs ?? Date.now()
+              }
+              connected={status === 'connected'}
+              onLeaveRoom={() => {
+                voiceRef.current?.disconnect();
+                clientRef.current?.leaveRoom();
+              }}
+              onSetReady={(ready) => clientRef.current?.setReady(ready)}
+              onSelectGame={(game) => clientRef.current?.setLobbyGame(game)}
+              onUpdateRules={(rules) =>
+                clientRef.current?.updateLobbyRules(rules)
+              }
+              onStartOrCancelCountdown={(action) =>
+                clientRef.current?.setLobbyStart(action)
+              }
+              onModeratePlayer={(action, targetId) =>
+                clientRef.current?.moderatePlayer(action, targetId)
+              }
+              onSendChat={(text) => clientRef.current?.sendChat(text)}
+              onOpenGarage={() => setGarageOpen(true)}
+              onOpenTrackEditor={() => setTrackEditorOpen(true)}
+            />
+          </Suspense>
         )}
       </main>
     </div>

@@ -8,6 +8,7 @@ import {
   LOBBY_START_COUNTDOWN_MS,
   MAX_ROOM_CHAT_HISTORY,
   MAX_VOICE_PEERS,
+  POST_LEAVE_CAR_FRAME_GRACE_MS,
   PROTOCOL_VERSION,
   RATE_LIMITS,
   SEAT_GRACE_PERIOD_MS,
@@ -30,8 +31,10 @@ import {
   type RoomPhase,
   type RoomSnapshot,
   type ServerMessage,
+  type SketchOp,
   type SketchRules,
   type StudioGameId,
+  type TrackEventClientMessage,
   type TrackRules,
   type VoiceSignalMessage,
 } from '../src/shared/protocol.ts';
@@ -43,6 +46,8 @@ import {
   RoomGuessLockoutTracker,
   SlidingWindowLimiter,
 } from './rateLimit.ts';
+import { RoomSketchSession } from './sketchEngine.ts';
+import { RoomTrackSession } from './track.ts';
 import { VoiceSignalRouter } from './voiceSignal.ts';
 
 export const DEFAULT_SERVER_AVATAR: AvatarConfig = {
@@ -63,6 +68,7 @@ export interface ConnectedClientSession {
   avatar: AvatarConfig;
   roomCode: string | null;
   lastPongMs: number;
+  lastLeftTrackAtMs: number | null;
 }
 
 export interface RoomSeat {
@@ -151,7 +157,13 @@ export class LobbyChatAdapter implements RoomAdapter {
         return;
       }
 
-      const { seq, timestamp } = decoded.frame;
+      const { seq, timestamp, matchSeq } = decoded.frame;
+      if (
+        matchSeq !== undefined &&
+        matchSeq !== (ctx.room.matchSeq & 0xff)
+      ) {
+        return;
+      }
       if (
         senderSeat.lastBinarySeq !== null &&
         !isU16Newer(seq, senderSeat.lastBinarySeq)
@@ -167,6 +179,10 @@ export class LobbyChatAdapter implements RoomAdapter {
 
       senderSeat.lastBinarySeq = seq;
       senderSeat.lastBinaryTimestamp = timestamp;
+      ctx.room.trackSession?.onBinaryCarFrame(
+        senderSeat.playerId,
+        decoded.frame
+      );
 
       const authoritativeBytes = rewriteCarFramePlayerIdx(
         rawBytes,
@@ -187,13 +203,18 @@ export class LobbyChatAdapter implements RoomAdapter {
       return;
     }
 
-    // Silently drop valid trailing binary car frames arriving within 1.5 s of leaving IN_GAME
-    // (prevents spurious bad_frame violations during Return to Lobby transition).
-    if (
+    // Silently drop valid trailing binary car frames arriving within 1,500 ms of leaving IN_GAME
+    // (covers host Return-to-Lobby transitions, per-connection room:leave, and rapid rejoin into LOBBY/spectator).
+    const nowMs = Date.now();
+    const inRoomGrace =
       (ctx.room.phase === 'LOBBY' || ctx.room.phase === 'COUNTDOWN') &&
       ctx.room.lastLeftInGameAtMs !== null &&
-      Date.now() - ctx.room.lastLeftInGameAtMs <= 1500
-    ) {
+      nowMs - ctx.room.lastLeftInGameAtMs <= POST_LEAVE_CAR_FRAME_GRACE_MS;
+    const inConnGrace =
+      senderSession.lastLeftTrackAtMs !== null &&
+      nowMs - senderSession.lastLeftTrackAtMs <= POST_LEAVE_CAR_FRAME_GRACE_MS;
+
+    if (inRoomGrace || inConnGrace) {
       const decoded = decodeCarTransformFrame(rawBytes);
       if (decoded.ok) {
         return;
@@ -291,6 +312,7 @@ export interface ManagedRoom {
   readonly roomCode: string;
   hostId: string;
   stateSeq: number;
+  matchSeq: number;
   selectedGame: StudioGameId;
   phase: RoomPhase;
   lastLeftInGameAtMs: number | null;
@@ -303,6 +325,8 @@ export interface ManagedRoom {
   readonly seats: Map<string, RoomSeat>;
   readonly chatHistory: ChatEntry[];
   readonly adapter: RoomAdapter;
+  sketchSession: RoomSketchSession | null;
+  trackSession: RoomTrackSession | null;
   emptyCleanupTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -342,6 +366,10 @@ export class RoomRegistry {
   private readonly chatConnLimiter = new SlidingWindowLimiter(
     RATE_LIMITS.chatPerConnection.limit,
     RATE_LIMITS.chatPerConnection.windowMs
+  );
+  private readonly sketchOpsConnLimiter = new SlidingWindowLimiter(
+    RATE_LIMITS.sketchOpsPerConnection.limit,
+    RATE_LIMITS.sketchOpsPerConnection.windowMs
   );
   private readonly guessLockout = new RoomGuessLockoutTracker();
 
@@ -520,6 +548,7 @@ export class RoomRegistry {
       roomCode,
       hostId: session.playerId,
       stateSeq: 1,
+      matchSeq: 0,
       selectedGame: initialGame,
       phase: 'LOBBY',
       lastLeftInGameAtMs: null,
@@ -538,6 +567,8 @@ export class RoomRegistry {
       seats: new Map([[session.playerId, hostSeat]]),
       chatHistory: [],
       adapter: this.createAdapter(roomCode),
+      sketchSession: null,
+      trackSession: null,
       emptyCleanupTimer: null,
     };
 
@@ -715,6 +746,9 @@ export class RoomRegistry {
 
       room.stateSeq += 1;
       this.broadcastRoomState(room, session.playerId);
+      if (room.sketchSession && room.phase === 'IN_GAME') {
+        room.sketchSession.syncSeat(existingSeat);
+      }
       return room;
     }
 
@@ -783,6 +817,9 @@ export class RoomRegistry {
 
     room.stateSeq += 1;
     this.broadcastRoomState(room);
+    if (room.sketchSession && room.phase === 'IN_GAME') {
+      room.sketchSession.syncSeat(newSeat);
+    }
     return room;
   }
 
@@ -809,7 +846,12 @@ export class RoomRegistry {
       return;
     }
 
+    if (room.phase === 'IN_GAME' && room.selectedGame === 'track') {
+      session.lastLeftTrackAtMs = Date.now();
+    }
+
     this.evictSeatFromRoom(room, session.playerId);
+    room.sketchSession?.handlePlayerLeft(session.playerId);
 
     this.sendJson(session.ws, {
       v: PROTOCOL_VERSION,
@@ -946,9 +988,15 @@ export class RoomRegistry {
     if (action === 'cancel') {
       const wasInGame = room.phase === 'IN_GAME';
       this.cancelStartCountdown(room);
+      this.stopSketchSession(room);
+      this.stopTrackSession(room);
       room.phase = 'LOBBY';
       if (wasInGame) {
-        room.lastLeftInGameAtMs = Date.now();
+        const leftAtMs = Date.now();
+        room.lastLeftInGameAtMs = leftAtMs;
+        if (room.selectedGame === 'track') {
+          session.lastLeftTrackAtMs = leftAtMs;
+        }
       }
       for (const s of room.seats.values()) {
         s.isSpectator = false;
@@ -975,6 +1023,8 @@ export class RoomRegistry {
     }
 
     this.cancelStartCountdown(room);
+    this.stopSketchSession(room);
+    this.stopTrackSession(room);
     room.phase = 'COUNTDOWN';
     room.countdownEndsAtMs = Date.now() + this.countdownDurationMs;
 
@@ -982,14 +1032,108 @@ export class RoomRegistry {
       const current = this.rooms.get(room.roomCode);
       if (!current || current.phase !== 'COUNTDOWN') return;
       current.phase = 'IN_GAME';
+      current.matchSeq += 1;
       current.countdownEndsAtMs = null;
       current.countdownTimer = null;
+      for (const seat of current.seats.values()) {
+        seat.lastBinarySeq = null;
+        seat.lastBinaryTimestamp = null;
+      }
       current.stateSeq += 1;
       this.broadcastRoomState(current);
+      if (current.selectedGame === 'sketch') {
+        this.startSketchSession(current);
+      } else if (current.selectedGame === 'track') {
+        this.startTrackSession(current);
+      }
     }, this.countdownDurationMs);
 
     room.stateSeq += 1;
     this.broadcastRoomState(room);
+  }
+
+  private startSketchSession(room: ManagedRoom): void {
+    this.stopSketchSession(room);
+    const sketchSession = new RoomSketchSession(room, {
+      sendToSeat: (seat, msg) => {
+        if (seat.connected && seat.activeSocket) {
+          this.sendJson(seat.activeSocket, msg);
+        }
+      },
+      broadcastSystemChat: (targetRoom, text) => {
+        this.broadcastSystemChat(targetRoom, text);
+      },
+      onMatchFinished: () => {
+        // Clients remain on the podium screen until host returns to lobby or starts again
+      },
+    });
+    room.sketchSession = sketchSession;
+    sketchSession.start();
+  }
+
+  private stopSketchSession(room: ManagedRoom): void {
+    if (room.sketchSession) {
+      room.sketchSession.dispose();
+      room.sketchSession = null;
+    }
+  }
+
+  private startTrackSession(room: ManagedRoom): void {
+    this.stopTrackSession(room);
+    const roster = Array.from(room.seats.values()).map((seat) => ({
+      playerId: seat.playerId,
+      playerIdx: seat.playerIdx,
+      displayName: seat.displayName,
+      isSpectator: seat.isSpectator,
+    }));
+    room.trackSession = new RoomTrackSession(
+      room.matchSeq,
+      room.trackRules,
+      roster,
+      (msg) => {
+        for (const peerSeat of room.seats.values()) {
+          if (peerSeat.connected && peerSeat.activeSocket) {
+            this.sendJson(peerSeat.activeSocket, msg);
+          }
+        }
+      }
+    );
+  }
+
+  private stopTrackSession(room: ManagedRoom): void {
+    if (room.trackSession) {
+      room.trackSession.dispose();
+      room.trackSession = null;
+    }
+  }
+
+  private broadcastSystemChat(room: ManagedRoom, text: string): void {
+    const entry: ChatEntry = {
+      id: crypto.randomUUID(),
+      roomCode: room.roomCode,
+      playerId: 'system',
+      displayName: 'Studio',
+      text,
+      serverTimeMs: Date.now(),
+      system: true,
+    };
+
+    room.chatHistory.push(entry);
+    if (room.chatHistory.length > MAX_ROOM_CHAT_HISTORY) {
+      room.chatHistory.splice(0, room.chatHistory.length - MAX_ROOM_CHAT_HISTORY);
+    }
+
+    const broadcastMsg: ServerMessage = {
+      v: PROTOCOL_VERSION,
+      t: 'chat:message',
+      message: entry,
+    };
+
+    for (const peerSeat of room.seats.values()) {
+      if (peerSeat.connected && peerSeat.activeSocket) {
+        this.sendJson(peerSeat.activeSocket, broadcastMsg);
+      }
+    }
   }
 
   private cancelStartCountdown(room: ManagedRoom): void {
@@ -1216,6 +1360,7 @@ export class RoomRegistry {
 
   public handleSocketDisconnect(session: ConnectedClientSession): void {
     this.chatConnLimiter.deleteKey(session.connId);
+    this.sketchOpsConnLimiter.deleteKey(session.connId);
     this.voiceRouter.clearConnection(session.connId);
 
     const roomCode = session.roomCode;
@@ -1260,6 +1405,7 @@ export class RoomRegistry {
       this.reconcileRoomHostAndLifecycle(currentRoom);
     }, this.seatGracePeriodMs);
 
+    room.sketchSession?.handlePlayerLeft(playerId);
     room.stateSeq += 1;
     this.broadcastRoomState(room);
     this.scheduleEmptyRoomCleanupIfNeeded(room);
@@ -1279,6 +1425,17 @@ export class RoomRegistry {
         'chat:send'
       );
       return;
+    }
+
+    if (
+      room.phase === 'IN_GAME' &&
+      room.selectedGame === 'sketch' &&
+      room.sketchSession
+    ) {
+      const evalRes = room.sketchSession.handleChatGuess(seat, cleanText);
+      if (evalRes.suppressPublicChat) {
+        return;
+      }
     }
 
     const entry: ChatEntry = {
@@ -1308,13 +1465,77 @@ export class RoomRegistry {
     }
   }
 
+  public handleSketchOps(
+    session: ConnectedClientSession,
+    ops: SketchOp[]
+  ): void {
+    const room = this.requireActiveRoomSeat(session, 'sketch:ops');
+    if (!room) return;
+    const playerId = session.playerId!;
+
+    if (!this.sketchOpsConnLimiter.tryConsume(session.connId)) {
+      return;
+    }
+
+    if (
+      room.phase !== 'IN_GAME' ||
+      room.selectedGame !== 'sketch' ||
+      !room.sketchSession
+    ) {
+      return;
+    }
+
+    room.sketchSession.handleOps(playerId, ops);
+  }
+
+  public handleTrackEvent(
+    session: ConnectedClientSession,
+    msg: TrackEventClientMessage
+  ): void {
+    const room = this.requireActiveRoomSeat(session, 'track:event');
+    if (!room) return;
+
+    const playerId = session.playerId!;
+    if (
+      room.phase !== 'IN_GAME' ||
+      room.selectedGame !== 'track' ||
+      !room.trackSession
+    ) {
+      return;
+    }
+
+    const res = room.trackSession.handleTrackEvent(playerId, msg);
+    if (!res.accepted && res.reason) {
+      this.sendError(
+        session,
+        'invalid_input',
+        res.reason,
+        'track:event'
+      );
+    }
+  }
+
   public handleBinaryFrame(
     session: ConnectedClientSession,
     rawBytes: Uint8Array
   ): void {
     const roomCode = session.roomCode;
     const playerId = session.playerId;
+
+    const withinPostLeaveGrace =
+      session.lastLeftTrackAtMs !== null &&
+      Date.now() - session.lastLeftTrackAtMs <= POST_LEAVE_CAR_FRAME_GRACE_MS;
+
     if (!roomCode || !playerId) {
+      if (withinPostLeaveGrace) {
+        const decoded = decodeCarTransformFrame(rawBytes);
+        if (decoded.ok) {
+          return;
+        }
+        this.onViolation(session, decoded.reason);
+        this.sendError(session, decoded.code, decoded.reason, 'binary:car');
+        return;
+      }
       this.onViolation(session, 'Binary frame sent before joining a room.');
       this.sendError(
         session,
@@ -1327,6 +1548,15 @@ export class RoomRegistry {
 
     const room = this.rooms.get(roomCode);
     if (!room) {
+      if (withinPostLeaveGrace) {
+        const decoded = decodeCarTransformFrame(rawBytes);
+        if (decoded.ok) {
+          return;
+        }
+        this.onViolation(session, decoded.reason);
+        this.sendError(session, decoded.code, decoded.reason, 'binary:car');
+        return;
+      }
       this.onViolation(session, 'Binary frame sent to non-existent room.');
       this.sendError(session, 'bad_frame', 'Room not found.', 'binary');
       return;
@@ -1334,6 +1564,15 @@ export class RoomRegistry {
 
     const seat = room.seats.get(playerId);
     if (!seat || seat.activeGeneration !== session.generation) {
+      if (withinPostLeaveGrace) {
+        const decoded = decodeCarTransformFrame(rawBytes);
+        if (decoded.ok) {
+          return;
+        }
+        this.onViolation(session, decoded.reason);
+        this.sendError(session, decoded.code, decoded.reason, 'binary:car');
+        return;
+      }
       this.onViolation(session, 'Binary frame from inactive seat generation.');
       this.sendError(session, 'unauthorized', 'Seat is not active.', 'binary');
       return;
@@ -1412,6 +1651,8 @@ export class RoomRegistry {
   }
 
   private disposeRoomTimers(room: ManagedRoom): void {
+    this.stopSketchSession(room);
+    this.stopTrackSession(room);
     if (room.emptyCleanupTimer) {
       clearTimeout(room.emptyCleanupTimer);
       room.emptyCleanupTimer = null;
@@ -1473,6 +1714,7 @@ export class RoomRegistry {
       roomCode: room.roomCode,
       hostId: room.hostId,
       stateSeq: room.stateSeq,
+      matchSeq: room.matchSeq,
       serverTimeMs: nowMs,
       selectedGame: room.selectedGame,
       phase: room.phase,

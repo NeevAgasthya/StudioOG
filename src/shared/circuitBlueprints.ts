@@ -1,8 +1,15 @@
 /**
  * Pure-data motorsport circuit blueprints (Zero Three.js imports).
- * 12 F1-inspired Grand Prix & street circuits + 2 bonus circuits (Super Ring & Kart Garden).
- * Every circuit starts at (0, 0) heading straight along -Z with >= 160 m before Turn 1.
+ * 12 real-inspired, trademark-safe F1 circuits derived from the 12-circuit championship calendar.
+ * Every circuit specifies closed 3D Catmull-Rom control points with per-node left/right widths,
+ * elevation, cross-slope banking, runoff metadata, FIA sector splits, corners, and medal times.
  */
+
+export type CircuitCalendarBiome =
+  | 'ALPINE_STUDIO'
+  | 'DESERT_PAVILION'
+  | 'NORDIC_GLACIER'
+  | 'TWILIGHT_ARCHITECTURE';
 
 export type TrackBiomeId =
   | 'alpine'
@@ -23,6 +30,12 @@ export type TrackTimeOfDay =
 
 export type TrackDifficulty = 'Easy' | 'Medium' | 'Hard';
 
+export type CircuitRunoffType =
+  | 'tarmac_runoff'
+  | 'grass'
+  | 'gravel'
+  | 'street_wall';
+
 export type TrackSectionTag =
   | 'kerb'
   | 'boost'
@@ -31,33 +44,48 @@ export type TrackSectionTag =
   | 'bridge'
   | 'chicane';
 
+export interface CircuitControlPoint3D {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly leftWidthM: number;
+  readonly rightWidthM: number;
+  readonly bankDeg: number;
+  readonly runoffType: CircuitRunoffType;
+}
+
 export interface ElevationKeyframe {
-  readonly u: number; // 0..1 lap fraction
-  readonly y: number; // metres
+  readonly u: number;
+  readonly y: number;
 }
 
 export interface WidthKeyframe {
-  readonly u: number; // 0..1 lap fraction
-  readonly width: number; // metres (>= 9 m)
+  readonly u: number;
+  readonly width: number;
 }
 
 export interface BankOverride {
   readonly startU: number;
   readonly endU: number;
-  readonly bankDeg: number; // positive banks right side down (left turn), negative banks left side down (right turn)
+  readonly bankDeg: number;
 }
 
 export interface SectionTagSpan {
   readonly startU: number;
   readonly endU: number;
   readonly tag: TrackSectionTag;
-  readonly side?: -1 | 0 | 1; // 0 = both sides / full road
+  readonly side?: -1 | 0 | 1;
 }
 
 export interface NamedCorner {
+  readonly id: string;
   readonly number: number;
   readonly name: string;
+  readonly sNorm: number;
   readonly u: number;
+  readonly direction: 'L' | 'R';
+  readonly targetGear: number;
+  readonly kerbSide: 'inner' | 'outer' | 'both';
   readonly type:
     | 'Hairpin'
     | 'Chicane'
@@ -82,13 +110,20 @@ export interface TrackMedalsMs {
   readonly bronze: number;
 }
 
+export interface CircuitStartTransform {
+  readonly position: readonly [number, number, number];
+  readonly forward: readonly [number, number, number];
+}
+
 export interface CircuitBlueprint {
   readonly id: string;
   readonly name: string;
   readonly subtitle: string;
+  readonly calendarBiome: CircuitCalendarBiome;
   readonly biome: TrackBiomeId;
   readonly timeOfDay: TrackTimeOfDay;
   readonly difficulty: TrackDifficulty;
+  readonly direction: 'CW' | 'CCW';
   readonly isStreet: boolean;
   readonly isCoastal: boolean;
   readonly isBonus: boolean;
@@ -97,1292 +132,832 @@ export interface CircuitBlueprint {
   readonly baseWidthMeters: number;
   readonly runoffWidthMeters: number;
   readonly maxAutoBankDeg: number;
+  readonly controlPoints3D: readonly CircuitControlPoint3D[];
   readonly controlPointsXZ: readonly (readonly [number, number])[];
   readonly elevationProfile: readonly ElevationKeyframe[];
   readonly widthProfile: readonly WidthKeyframe[];
   readonly bankOverrides: readonly BankOverride[];
   readonly sectionTags: readonly SectionTagSpan[];
   readonly corners: readonly NamedCorner[];
+  readonly sectors: readonly [number, number, number];
   readonly sectorSplitsU: readonly [number, number];
+  readonly startTransform: CircuitStartTransform;
   readonly pitSide: -1 | 1;
   readonly grandstands: readonly GrandstandHint[];
   readonly medalsMs: TrackMedalsMs;
 }
 
-/**
- * Generates clean, evenly spaced plan-view control points (40–90 points) from
- * coarse geometric waypoints by subdividing straight/corner segments so centripetal
- * Catmull-Rom never overshoots chicanes or long straights.
- */
-function subdivideLoopXZ(
-  waypoints: readonly (readonly [number, number])[],
-  maxSegmentLength = 68
-): readonly (readonly [number, number])[] {
-  const result: [number, number][] = [];
-  const count = waypoints.length;
-  for (let i = 0; i < count; i++) {
-    const [x0, z0] = waypoints[i];
-    const [x1, z1] = waypoints[(i + 1) % count];
-    const dist = Math.hypot(x1 - x0, z1 - z0);
-    const steps = Math.max(1, Math.ceil(dist / maxSegmentLength));
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps;
-      result.push([
-        Math.round((x0 + (x1 - x0) * t) * 10) / 10,
-        Math.round((z0 + (z1 - z0) * t) * 10) / 10,
-      ]);
+type RawControlPoint = readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  CircuitRunoffType,
+];
+
+interface RawCornerInput {
+  readonly index: number;
+  readonly name: string;
+  readonly sNorm: number;
+  readonly direction: 'L' | 'R';
+  readonly targetGear: number;
+  readonly kerbSide: 'inner' | 'outer' | 'both';
+}
+
+interface RawCircuitInput {
+  readonly id: string;
+  readonly name: string;
+  readonly subtitle: string;
+  readonly calendarBiome: CircuitCalendarBiome;
+  readonly biome: TrackBiomeId;
+  readonly timeOfDay: TrackTimeOfDay;
+  readonly difficulty: TrackDifficulty;
+  readonly direction: 'CW' | 'CCW';
+  readonly isStreet: boolean;
+  readonly isCoastal: boolean;
+  readonly hasIntendedCrossover?: boolean;
+  readonly defaultLaps: number;
+  readonly defaultWidthM: number;
+  readonly runoffWidthMeters: number;
+  readonly maxAutoBankDeg: number;
+  readonly pitSide: -1 | 1;
+  readonly grandstands: readonly GrandstandHint[];
+  readonly extraSectionTags?: readonly SectionTagSpan[];
+  readonly medalTimesSec: {
+    readonly author: number;
+    readonly gold: number;
+    readonly silver: number;
+    readonly bronze: number;
+  };
+  readonly sectors: readonly [number, number, number];
+  readonly corners: readonly RawCornerInput[];
+  readonly controlPoints: readonly RawControlPoint[];
+}
+
+function inferCornerType(name: string, gear: number): NamedCorner['type'] {
+  const lower = name.toLowerCase();
+  if (lower.includes('bank') || lower.includes('bowl')) return 'Banked';
+  if (lower.includes('chicane') || lower.includes('bus stop')) return 'Chicane';
+  if (lower.includes('esses') || lower.includes('s-curve') || lower.includes('woodland s')) {
+    return 'Esses';
+  }
+  if (lower.includes('hairpin') || gear <= 2) return 'Hairpin';
+  if (lower.includes('90')) return '90-Degree';
+  if (gear >= 6) return 'Kink';
+  return 'Sweeper';
+}
+
+function gearToTargetSpeedKmh(gear: number): number {
+  switch (gear) {
+    case 1:
+      return 64;
+    case 2:
+      return 92;
+    case 3:
+      return 132;
+    case 4:
+      return 178;
+    case 5:
+      return 222;
+    case 6:
+      return 264;
+    default:
+      return 155;
+  }
+}
+
+function buildBlueprint(raw: RawCircuitInput): CircuitBlueprint {
+  const controlPoints3D: CircuitControlPoint3D[] = raw.controlPoints.map(
+    ([x, y, z, widthM, bankDeg, runoffType]) => ({
+      x,
+      y,
+      z,
+      leftWidthM: widthM * 0.5,
+      rightWidthM: widthM * 0.5,
+      bankDeg,
+      runoffType,
+    })
+  );
+
+  const controlPointsXZ: (readonly [number, number])[] = controlPoints3D.map(
+    (cp) => [cp.x, cp.z] as const
+  );
+
+  // Build cumulative arc-length keyframes for elevation & width summaries
+  const n = controlPoints3D.length;
+  const cumLen: number[] = [0];
+  let totalLen = 0;
+  for (let i = 0; i < n; i++) {
+    const a = controlPoints3D[i];
+    const b = controlPoints3D[(i + 1) % n];
+    totalLen += Math.hypot(b.x - a.x, b.z - a.z);
+    cumLen.push(totalLen);
+  }
+  const safeTotal = Math.max(1, totalLen);
+
+  const elevationProfile: ElevationKeyframe[] = controlPoints3D.map((cp, i) => ({
+    u: cumLen[i] / safeTotal,
+    y: cp.y,
+  }));
+  elevationProfile.push({ u: 1, y: controlPoints3D[0].y });
+
+  const widthProfile: WidthKeyframe[] = controlPoints3D.map((cp, i) => ({
+    u: cumLen[i] / safeTotal,
+    width: cp.leftWidthM + cp.rightWidthM,
+  }));
+  widthProfile.push({
+    u: 1,
+    width: controlPoints3D[0].leftWidthM + controlPoints3D[0].rightWidthM,
+  });
+
+  const p0 = controlPoints3D[0];
+  const p1 = controlPoints3D[1];
+  const fx = p1.x - p0.x;
+  const fy = p1.y - p0.y;
+  const fz = p1.z - p0.z;
+  const flen = Math.hypot(fx, fy, fz) || 1;
+
+  const corners: NamedCorner[] = raw.corners.map((c) => ({
+    id: `${raw.id}_t${c.index}`,
+    number: c.index,
+    name: c.name,
+    sNorm: c.sNorm,
+    u: c.sNorm,
+    direction: c.direction,
+    targetGear: c.targetGear,
+    kerbSide: c.kerbSide,
+    type: inferCornerType(c.name, c.targetGear),
+    targetSpeedKmh: gearToTargetSpeedKmh(c.targetGear),
+  }));
+
+  const sectionTags: SectionTagSpan[] = [...(raw.extraSectionTags ?? [])];
+  for (let i = 0; i < n; i++) {
+    const cp = controlPoints3D[i];
+    if (cp.runoffType === 'gravel') {
+      sectionTags.push({
+        startU: cumLen[i] / safeTotal,
+        endU: cumLen[i + 1] / safeTotal,
+        tag: 'gravel',
+        side: 0,
+      });
     }
   }
-  return result;
+
+  return {
+    id: raw.id,
+    name: raw.name,
+    subtitle: raw.subtitle,
+    calendarBiome: raw.calendarBiome,
+    biome: raw.biome,
+    timeOfDay: raw.timeOfDay,
+    difficulty: raw.difficulty,
+    direction: raw.direction,
+    isStreet: raw.isStreet,
+    isCoastal: raw.isCoastal,
+    isBonus: false,
+    hasIntendedCrossover: Boolean(raw.hasIntendedCrossover),
+    defaultLaps: raw.defaultLaps,
+    baseWidthMeters: raw.defaultWidthM,
+    runoffWidthMeters: raw.runoffWidthMeters,
+    maxAutoBankDeg: raw.maxAutoBankDeg,
+    controlPoints3D,
+    controlPointsXZ,
+    elevationProfile,
+    widthProfile,
+    bankOverrides: [],
+    sectionTags,
+    corners,
+    sectors: raw.sectors,
+    sectorSplitsU: [raw.sectors[0], raw.sectors[1]],
+    startTransform: {
+      position: [p0.x, p0.y, p0.z],
+      forward: [fx / flen, fy / flen, fz / flen],
+    },
+    pitSide: raw.pitSide,
+    grandstands: raw.grandstands,
+    medalsMs: {
+      author: Math.round(raw.medalTimesSec.author * 1000),
+      gold: Math.round(raw.medalTimesSec.gold * 1000),
+      silver: Math.round(raw.medalTimesSec.silver * 1000),
+      bronze: Math.round(raw.medalTimesSec.bronze * 1000),
+    },
+  };
 }
 
 export const CIRCUIT_BLUEPRINTS: readonly CircuitBlueprint[] = [
-  // 1. Lightning Park (Monza-style) — ~3.6 km, flat, 4 long straights, 2 chicanes, fast final curve
-  {
-    id: 'lightning-park',
-    name: 'Lightning Park',
-    subtitle: 'Temple of Speed · Four power straights, twin chicanes & sweeping final arc',
-    biome: 'forest',
-    timeOfDay: 'noon',
-    difficulty: 'Easy',
-    isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 15.5,
-    runoffWidthMeters: 7.5,
-    maxAutoBankDeg: 4,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -240],
-        [0, -490],
-        // Prima Chicane (right-left)
-        [36, -545],
-        [18, -605],
-        [70, -665],
-        // Curva Grande sweeping right
-        [205, -735],
-        [365, -720],
-        [495, -625],
-        // Seconda Chicane (left-right)
-        [540, -560],
-        [605, -575],
-        [665, -510],
-        // Twin Lesmo right-handers
-        [745, -390],
-        [755, -245],
-        [680, -145],
-        [660, -25],
-        // Long back straight
-        [645, 195],
-        [625, 415],
-        // Ascari-style fast chicane
-        [560, 485],
-        [480, 465],
-        [395, 515],
-        // Parabolica fast final right curve back to main straight
-        [225, 530],
-        [75, 465],
-        [8, 345],
-        [0, 175],
-      ],
-      68
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.25, y: 1.5 },
-      { u: 0.55, y: 2.2 },
-      { u: 0.8, y: 0.8 },
-      { u: 1.0, y: 0 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 16 },
-      { u: 0.14, width: 12.5 },
-      { u: 0.22, width: 15.5 },
-      { u: 0.41, width: 12.5 },
-      { u: 0.52, width: 15 },
-      { u: 0.85, width: 16 },
-      { u: 1.0, width: 16 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.02, endU: 0.11, tag: 'boost' },
-      { startU: 0.13, endU: 0.19, tag: 'chicane' },
-      { startU: 0.14, endU: 0.18, tag: 'gravel', side: 1 },
-      { startU: 0.39, endU: 0.44, tag: 'chicane' },
-      { startU: 0.58, endU: 0.69, tag: 'boost' },
-      { startU: 0.82, endU: 0.93, tag: 'gravel', side: 1 },
-    ],
-    corners: [
-      { number: 1, name: 'Prima Chicane', u: 0.15, type: 'Chicane', targetSpeedKmh: 95 },
-      { number: 2, name: 'Grand Curve', u: 0.26, type: 'Sweeper', targetSpeedKmh: 255 },
-      { number: 3, name: 'Forest Chicane', u: 0.41, type: 'Chicane', targetSpeedKmh: 115 },
-      { number: 4, name: 'Pine Twin I', u: 0.5, type: 'Sweeper', targetSpeedKmh: 185 },
-      { number: 5, name: 'Pine Twin II', u: 0.56, type: 'Sweeper', targetSpeedKmh: 195 },
-      { number: 6, name: 'S-Variant', u: 0.75, type: 'Chicane', targetSpeedKmh: 165 },
-      { number: 7, name: 'Parabolic Arc', u: 0.88, type: 'Sweeper', targetSpeedKmh: 215 },
-    ],
-    sectorSplitsU: [0.33, 0.67],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.97, side: -1, lengthMeters: 160 },
-      { u: 0.03, side: -1, lengthMeters: 140 },
-      { u: 0.15, side: -1, lengthMeters: 95 },
-      { u: 0.88, side: -1, lengthMeters: 120 },
-    ],
-    medalsMs: { author: 56000, gold: 61500, silver: 69000, bronze: 79000 },
-  },
-
-  // 2. Ardennes Ridge (Spa-style) — ~4.5 km, 40m elevation, uphill compression into blind crest, 1 km straight
-  {
-    id: 'ardennes-ridge',
-    name: 'Ardennes Ridge',
-    subtitle: 'Mountain Classic · 40 m valley climb, blind Raidillon crest & 1 km straight',
+  // 1. Ardennes Pines (ALPINE_STUDIO)
+  buildBlueprint({
+    id: 'ardennes_pines',
+    name: 'Ardennes Pines',
+    subtitle: 'Highland forest ribbon · Sweeping crest climb, valley double-apex & bus-stop chicane',
+    calendarBiome: 'ALPINE_STUDIO',
     biome: 'alpine',
     timeOfDay: 'morning',
-    difficulty: 'Hard',
-    isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 15,
-    runoffWidthMeters: 7.5,
-    maxAutoBankDeg: 6,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Clean non-intersecting 4.4 km Ardennes layout
-        [0, 0],
-        [0, -220],
-        // Hairpin right at T1
-        [45, -310],
-        [135, -305],
-        // Plunge & Uphill Compression (Eau Crest)
-        [210, -245],
-        [275, -290],
-        [355, -255],
-        // 1.0 km high-speed Ridge Straight heading East-North
-        [595, -255],
-        [855, -260],
-        [1110, -240],
-        // Ridge Chicane (right-left)
-        [1205, -170],
-        [1185, -75],
-        [1265, 15],
-        // Deep Valley Hairpin
-        [1245, 165],
-        [1110, 210],
-        [980, 130],
-        // Fast downhill Double-Left Sweepers
-        [845, 175],
-        [755, 315],
-        [615, 365],
-        [475, 295],
-        // Campus chicane & sweeping return
-        [365, 355],
-        [225, 330],
-        [110, 255],
-        // Final Bus-Stop Chicane
-        [60, 185],
-        [-25, 155],
-        [-5, 95],
-      ],
-      74
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 12 },
-      { u: 0.08, y: 14 },
-      { u: 0.14, y: 4 }, // valley compression bottom
-      { u: 0.24, y: 38 }, // uphill blind crest (~8.5% grade)
-      { u: 0.42, y: 42 }, // ridge straight plateau
-      { u: 0.56, y: 24 }, // downhill sweepers
-      { u: 0.72, y: 6 }, // valley floor
-      { u: 0.88, y: 10 },
-      { u: 1.0, y: 12 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 15 },
-      { u: 0.15, width: 14 },
-      { u: 0.4, width: 15.5 },
-      { u: 0.93, width: 12 },
-      { u: 1.0, width: 15 },
-    ],
-    bankOverrides: [
-      { startU: 0.16, endU: 0.21, bankDeg: 6 },
-      { startU: 0.62, endU: 0.72, bankDeg: 7 },
-    ],
-    sectionTags: [
-      { startU: 0.24, endU: 0.39, tag: 'boost' },
-      { startU: 0.43, endU: 0.49, tag: 'chicane' },
-      { startU: 0.52, endU: 0.58, tag: 'gravel', side: 1 },
-      { startU: 0.63, endU: 0.72, tag: 'gravel', side: -1 },
-      { startU: 0.91, endU: 0.96, tag: 'chicane' },
-    ],
-    corners: [
-      { number: 1, name: 'Source Hairpin', u: 0.09, type: 'Hairpin', targetSpeedKmh: 85 },
-      { number: 2, name: 'Eau Crest Compression', u: 0.18, type: 'Esses', targetSpeedKmh: 260 },
-      { number: 3, name: 'Ridge Chicane', u: 0.45, type: 'Chicane', targetSpeedKmh: 130 },
-      { number: 4, name: 'Valley Hairpin', u: 0.56, type: 'Hairpin', targetSpeedKmh: 105 },
-      { number: 5, name: 'Double Gauche', u: 0.68, type: 'Sweeper', targetSpeedKmh: 225 },
-      { number: 6, name: 'Pine Sweeper', u: 0.83, type: 'Sweeper', targetSpeedKmh: 250 },
-      { number: 7, name: 'Bus-Stop Chicane', u: 0.94, type: 'Chicane', targetSpeedKmh: 90 },
-    ],
-    sectorSplitsU: [0.35, 0.7],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.98, side: -1, lengthMeters: 150 },
-      { u: 0.18, side: -1, lengthMeters: 130 },
-      { u: 0.93, side: 1, lengthMeters: 100 },
-    ],
-    medalsMs: { author: 72000, gold: 79000, silver: 88000, bronze: 100000 },
-  },
-
-  // 3. Ring of Eight (Suzuka-style) — ~3.9 km, true figure-8 with bridge crossover (>= 10 m clearance)
-  {
-    id: 'ring-of-eight',
-    name: 'Ring of Eight',
-    subtitle: 'Figure-Eight Technical · Flowing S-curves, overpass bridge & ultra-fast kink',
-    biome: 'forest',
-    timeOfDay: 'overcast',
-    difficulty: 'Hard',
-    isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: true,
-    defaultLaps: 3,
-    baseWidthMeters: 14.5,
-    runoffWidthMeters: 7.0,
-    maxAutoBankDeg: 5,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Orthogonal Figure-8 (Crossing at x = 440, z = -120 at 90-degree angle):
-        // West Lobe: x in [0..440], z in [-420..+240]
-        // East Lobe: x in [440..940], z in [-420..+240]
-        // Start Straight: x = 0, z = 0 -> -240 (West edge going North)
-        [0, 0],
-        [0, -240],
-        // T1-T2 sweeping right
-        [55, -365],
-        [170, -410],
-        // Dragon Esses heading East-South toward Underpass (440, -120)
-        [245, -350],
-        [310, -375],
-        [375, -295],
-        [440, -225],
-        [440, -120], // LOWER UNDERPASS (y = 0 m, heading +Z South)
-        [440, -10],
-        // Entering East Lobe (South-East Spoon & Hairpin)
-        [485, 115],
-        [605, 190],
-        [755, 180],
-        [865, 85],
-        // Tight East Hairpin & fast North-East return
-        [880, -65],
-        [785, -135],
-        [865, -245],
-        [805, -375],
-        [660, -385],
-        [565, -260],
-        [530, -120],
-        [440, -120], // UPPER OVERPASS BRIDGE (y = 11.5 m, heading -X West, 90-degree crossing)
-        [330, -120],
-        // Fast 130R-style sweeper & Final Chicane back to Start Straight
-        [245, -60],
-        [220, 65],
-        [145, 170],
-        [60, 195],
-        [15, 145],
-        [-12, 105],
-        [0, 60],
-      ],
-      68
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 2 },
-      { u: 0.14, y: 6 },
-      { u: 0.25, y: 0 }, // LOWER UNDERPASS deck (y = 0 m)
-      { u: 0.34, y: 0 },
-      { u: 0.48, y: 8 },
-      { u: 0.62, y: 12 },
-      { u: 0.72, y: 11.5 }, // UPPER BRIDGE deck (y = 11.5 m -> 11.5 m clearance!)
-      { u: 0.77, y: 10.5 },
-      { u: 0.88, y: 4 },
-      { u: 1.0, y: 2 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 15 },
-      { u: 0.28, width: 13.5 },
-      { u: 0.73, width: 13.5 },
-      { u: 0.94, width: 12 },
-      { u: 1.0, width: 15 },
-    ],
-    bankOverrides: [{ startU: 0.79, endU: 0.85, bankDeg: 6 }],
-    sectionTags: [
-      { startU: 0.01, endU: 0.07, tag: 'boost' },
-      { startU: 0.24, endU: 0.31, tag: 'tunnel' }, // underpass section
-      { startU: 0.7, endU: 0.77, tag: 'bridge' }, // overpass bridge
-      { startU: 0.43, endU: 0.5, tag: 'gravel', side: 1 },
-      { startU: 0.91, endU: 0.96, tag: 'chicane' },
-    ],
-    corners: [
-      { number: 1, name: 'First Curve', u: 0.09, type: 'Sweeper', targetSpeedKmh: 205 },
-      { number: 2, name: 'Dragon Esses', u: 0.18, type: 'Esses', targetSpeedKmh: 175 },
-      { number: 3, name: 'Underpass Entry', u: 0.27, type: 'Kink', targetSpeedKmh: 230 },
-      { number: 4, name: 'Spoon Double-Apex', u: 0.43, type: 'Sweeper', targetSpeedKmh: 145 },
-      { number: 5, name: 'East Hairpin', u: 0.54, type: 'Hairpin', targetSpeedKmh: 85 },
-      { number: 6, name: 'Bridge Kink 130R', u: 0.79, type: 'Kink', targetSpeedKmh: 265 },
-      { number: 7, name: 'Triangle Chicane', u: 0.93, type: 'Chicane', targetSpeedKmh: 90 },
-    ],
-    sectorSplitsU: [0.33, 0.68],
-    pitSide: -1,
-    grandstands: [
-      { u: 0.98, side: 1, lengthMeters: 140 },
-      { u: 0.18, side: -1, lengthMeters: 110 },
-      { u: 0.73, side: 1, lengthMeters: 100 },
-    ],
-    medalsMs: { author: 66000, gold: 72500, silver: 81000, bronze: 92000 },
-  },
-
-  // 4. Harbour Streets (Monaco-style) — ~2.4 km, 10.5–11.5 m wide, walls, tunnel, tight hairpin, harbour chicane
-  {
-    id: 'harbour-streets',
-    name: 'Harbour Streets',
-    subtitle: 'Principality Street Circuit · Tight barriers, Grand Hairpin, covered Tunnel & marina chicane',
-    biome: 'coastal',
-    timeOfDay: 'golden_hour',
-    difficulty: 'Hard',
-    isStreet: true,
-    isCoastal: true,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 11,
-    runoffWidthMeters: 1.5,
-    maxAutoBankDeg: 2,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Harbourfront Pit Straight (heading -Z)
-        [0, 0],
-        [0, -190],
-        // Ste-Devote-style sharp right uphill
-        [45, -260],
-        [130, -285],
-        // Uphill Casino sweep
-        [240, -325],
-        [330, -295],
-        [375, -210],
-        // Tight Grand Hotel Hairpin (smooth minimum 20m radius so F1 car handles cleanly)
-        [340, -145],
-        [285, -155],
-        [280, -100],
-        // Portier right into Harbour Tunnel
-        [365, -45],
-        [445, 25],
-        [435, 155],
-        [365, 265],
-        // Harbour Chicane (left-right out of tunnel)
-        [295, 290],
-        [265, 240],
-        [200, 265],
-        // Swimming-Pool S-bends along the marina
-        [120, 250],
-        [75, 290],
-        [15, 265],
-        // Rascasse tight final right-hander onto pit straight
-        [-25, 195],
-        [-10, 110],
-      ],
-      48
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 1 },
-      { u: 0.14, y: 4 },
-      { u: 0.28, y: 18 }, // uphill casino square
-      { u: 0.42, y: 10 }, // descending hairpin
-      { u: 0.55, y: 2 }, // tunnel floor near sea level
-      { u: 0.72, y: 1.5 }, // harbourfront
-      { u: 1.0, y: 1 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 11.5 },
-      { u: 0.36, width: 10.5 },
-      { u: 0.58, width: 11.5 },
-      { u: 0.85, width: 10.5 },
-      { u: 1.0, width: 11.5 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.51, endU: 0.65, tag: 'tunnel' },
-      { startU: 0.54, endU: 0.62, tag: 'boost' },
-      { startU: 0.68, endU: 0.75, tag: 'chicane' },
-      { startU: 0.8, endU: 0.87, tag: 'chicane' },
-    ],
-    corners: [
-      { number: 1, name: 'Chapel Corner', u: 0.1, type: '90-Degree', targetSpeedKmh: 95 },
-      { number: 2, name: 'Terrace Square', u: 0.27, type: 'Sweeper', targetSpeedKmh: 155 },
-      { number: 3, name: 'Grand Hairpin', u: 0.41, type: 'Hairpin', targetSpeedKmh: 62 },
-      { number: 4, name: 'Seafront Tunnel', u: 0.58, type: 'Kink', targetSpeedKmh: 245 },
-      { number: 5, name: 'Nouvelle Chicane', u: 0.71, type: 'Chicane', targetSpeedKmh: 85 },
-      { number: 6, name: 'Marina Pool', u: 0.83, type: 'Esses', targetSpeedKmh: 145 },
-      { number: 7, name: 'Quay Hairpin', u: 0.92, type: 'Hairpin', targetSpeedKmh: 75 },
-    ],
-    sectorSplitsU: [0.33, 0.67],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.97, side: -1, lengthMeters: 110 },
-      { u: 0.72, side: 1, lengthMeters: 120 },
-      { u: 0.83, side: -1, lengthMeters: 95 },
-    ],
-    medalsMs: { author: 56500, gold: 62000, silver: 70000, bronze: 81000 },
-  },
-
-  // 5. Airfield Flow (Silverstone-style) — ~4.0 km, flat & wide, fast direction changes, long back straight
-  {
-    id: 'airfield-flow',
-    name: 'Airfield Flow',
-    subtitle: 'High-Downforce Perimeter · Wide flat runways, ultra-fast S-complex & Hangar straight',
-    biome: 'alpine',
-    timeOfDay: 'overcast',
     difficulty: 'Medium',
+    direction: 'CW',
     isStreet: false,
     isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
     defaultLaps: 3,
-    baseWidthMeters: 16,
+    defaultWidthM: 15.0,
     runoffWidthMeters: 8.5,
-    maxAutoBankDeg: 4,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -230],
-        // Fast Abbey right & Farm left
-        [55, -355],
-        [25, -455],
-        // Village right & Loop left onto Wellington straight
-        [115, -510],
-        [170, -450],
-        [255, -525],
-        [455, -585],
-        // Brooklands-Luffield wide sweeping right
-        [615, -550],
-        [680, -445],
-        [625, -330],
-        // Copse ultra-fast right into Maggotts-Becketts-Chapel high-speed esses
-        [755, -260],
-        [875, -165],
-        [825, -50],
-        [915, 65],
-        [845, 185],
-        // Long Hangar Straight heading West
-        [670, 265],
-        [420, 325],
-        [185, 365],
-        // Stowe fast left-right & Club chicane back to pit straight
-        [75, 315],
-        [115, 210],
-        [25, 165],
-        [-10, 90],
-      ],
-      68
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.35, y: 2.5 },
-      { u: 0.65, y: 1.5 },
-      { u: 1.0, y: 0 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 16 },
-      { u: 0.45, width: 15.5 },
-      { u: 0.72, width: 16.5 },
-      { u: 1.0, width: 16 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.19, endU: 0.27, tag: 'boost' },
-      { startU: 0.46, endU: 0.59, tag: 'kerb' },
-      { startU: 0.63, endU: 0.76, tag: 'boost' },
-      { startU: 0.31, endU: 0.38, tag: 'gravel', side: 1 },
-      { startU: 0.81, endU: 0.87, tag: 'gravel', side: -1 },
-    ],
-    corners: [
-      { number: 1, name: 'Abbey Sweep', u: 0.09, type: 'Sweeper', targetSpeedKmh: 245 },
-      { number: 2, name: 'Arena Loop', u: 0.16, type: 'Hairpin', targetSpeedKmh: 115 },
-      { number: 3, name: 'Brooklands Arc', u: 0.32, type: 'Sweeper', targetSpeedKmh: 145 },
-      { number: 4, name: 'Copse Flat', u: 0.42, type: 'Kink', targetSpeedKmh: 265 },
-      { number: 5, name: 'Airfield Esses', u: 0.52, type: 'Esses', targetSpeedKmh: 215 },
-      { number: 6, name: 'Stowe Corner', u: 0.79, type: 'Sweeper', targetSpeedKmh: 175 },
-      { number: 7, name: 'Club Chicane', u: 0.91, type: 'Chicane', targetSpeedKmh: 120 },
-    ],
-    sectorSplitsU: [0.34, 0.67],
+    maxAutoBankDeg: 5,
     pitSide: 1,
     grandstands: [
-      { u: 0.98, side: -1, lengthMeters: 165 },
-      { u: 0.52, side: -1, lengthMeters: 140 },
-      { u: 0.79, side: 1, lengthMeters: 120 },
+      { u: 0.02, side: -1, lengthMeters: 95 },
+      { u: 0.16, side: -1, lengthMeters: 75 },
+      { u: 0.92, side: -1, lengthMeters: 80 },
     ],
-    medalsMs: { author: 63000, gold: 69000, silver: 77500, bronze: 88000 },
-  },
+    medalTimesSec: { author: 72.5, gold: 76.1, silver: 83.4, bronze: 97.9 },
+    sectors: [0.33, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Source Hairpin', sNorm: 0.08, direction: 'R', targetGear: 2, kerbSide: 'both' },
+      { index: 2, name: 'Pine Crest Sweep', sNorm: 0.19, direction: 'L', targetGear: 6, kerbSide: 'both' },
+      { index: 3, name: 'Forest Chicane', sNorm: 0.38, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 4, name: 'Double Apex Valley', sNorm: 0.61, direction: 'L', targetGear: 5, kerbSide: 'inner' },
+      { index: 5, name: 'Final Bus Stop', sNorm: 0.91, direction: 'R', targetGear: 2, kerbSide: 'both' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [240, 0, 0, 16, 0, 'tarmac_runoff'],
+      [305, -2, 32, 15, 0, 'tarmac_runoff'],
+      [250, -6, 85, 14, 0, 'grass'],
+      [170, -10, 140, 14, 2, 'tarmac_runoff'],
+      [115, 8, 220, 14, 4, 'tarmac_runoff'],
+      [95, 22, 360, 15, 0, 'grass'],
+      [70, 24, 560, 15, 0, 'gravel'],
+      [10, 22, 620, 14, 0, 'gravel'],
+      [-55, 18, 575, 14, 0, 'grass'],
+      [-145, 10, 520, 14, -2, 'gravel'],
+      [-230, 2, 430, 15, -3, 'gravel'],
+      [-260, -4, 300, 15, -2, 'grass'],
+      [-190, -8, 195, 14, 0, 'grass'],
+      [-235, -6, 110, 14, 0, 'tarmac_runoff'],
+      [-155, -2, 35, 15, 0, 'tarmac_runoff'],
+      [-80, 0, 5, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
 
-  // 6. Senna S Bowl (Interlagos-style) — ~3.2 km, anti-clockwise, 35m elevation, downhill S, uphill pit straight
-  {
-    id: 'senna-s-bowl',
-    name: 'Senna S Bowl',
-    subtitle: 'Anti-Clockwise Amphitheatre · 35 m elevation drop, downhill S & sweeping uphill climb',
+  // 2. Lombardy Temple (ALPINE_STUDIO)
+  buildBlueprint({
+    id: 'lombardy_temple',
+    name: 'Lombardy Temple',
+    subtitle: 'Parkland temple of speed · Long power straights, twin chicanes & sweeping final arc',
+    calendarBiome: 'ALPINE_STUDIO',
+    biome: 'forest',
+    timeOfDay: 'noon',
+    difficulty: 'Easy',
+    direction: 'CW',
+    isStreet: false,
+    isCoastal: false,
+    defaultLaps: 3,
+    defaultWidthM: 16.0,
+    runoffWidthMeters: 9.0,
+    maxAutoBankDeg: 5,
+    pitSide: 1,
+    grandstands: [
+      { u: 0.03, side: -1, lengthMeters: 110 },
+      { u: 0.14, side: -1, lengthMeters: 75 },
+      { u: 0.87, side: -1, lengthMeters: 90 },
+    ],
+    extraSectionTags: [
+      { startU: 0.12, endU: 0.17, tag: 'chicane', side: 0 },
+      { startU: 0.65, endU: 0.72, tag: 'chicane', side: 0 },
+    ],
+    medalTimesSec: { author: 58.0, gold: 60.9, silver: 66.7, bronze: 78.3 },
+    sectors: [0.34, 0.68, 1.0],
+    corners: [
+      { index: 1, name: 'Park Chicane', sNorm: 0.14, direction: 'R', targetGear: 2, kerbSide: 'both' },
+      { index: 2, name: 'Grand Curve', sNorm: 0.28, direction: 'R', targetGear: 6, kerbSide: 'inner' },
+      { index: 3, name: 'Twin Lesmos', sNorm: 0.49, direction: 'R', targetGear: 4, kerbSide: 'both' },
+      { index: 4, name: 'Woodland S', sNorm: 0.68, direction: 'L', targetGear: 4, kerbSide: 'both' },
+      { index: 5, name: 'Final Parabolic', sNorm: 0.87, direction: 'R', targetGear: 4, kerbSide: 'outer' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [380, 0, 0, 16, 0, 'tarmac_runoff'],
+      [435, 0, 25, 14, 0, 'tarmac_runoff'],
+      [420, 0, 70, 14, 0, 'tarmac_runoff'],
+      [470, 1, 140, 15, 2, 'gravel'],
+      [455, 2, 265, 15, 2, 'gravel'],
+      [365, 3, 345, 15, 0, 'grass'],
+      [230, 3, 355, 15, 0, 'gravel'],
+      [130, 2, 310, 14, 0, 'gravel'],
+      [40, 1, 340, 14, 0, 'grass'],
+      [-140, 1, 315, 15, 0, 'grass'],
+      [-320, 0, 265, 16, 0, 'gravel'],
+      [-385, 0, 165, 16, 3, 'gravel'],
+      [-330, 0, 50, 16, 2, 'tarmac_runoff'],
+      [-190, 0, 5, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 3. Styrian Ring (ALPINE_STUDIO)
+  buildBlueprint({
+    id: 'styrian_ring',
+    name: 'Styrian Ring',
+    subtitle: 'Steep alpine amphitheatre · Uphill hairpins, plunging meadow sweeps & fast pit curve',
+    calendarBiome: 'ALPINE_STUDIO',
+    biome: 'alpine',
+    timeOfDay: 'morning',
+    difficulty: 'Easy',
+    direction: 'CW',
+    isStreet: false,
+    isCoastal: false,
+    defaultLaps: 3,
+    defaultWidthM: 15.0,
+    runoffWidthMeters: 8.5,
+    maxAutoBankDeg: 5,
+    pitSide: 1,
+    grandstands: [
+      { u: 0.04, side: -1, lengthMeters: 100 },
+      { u: 0.36, side: -1, lengthMeters: 75 },
+      { u: 0.9, side: -1, lengthMeters: 85 },
+    ],
+    medalTimesSec: { author: 54.0, gold: 56.7, silver: 62.1, bronze: 72.9 },
+    sectors: [0.35, 0.68, 1.0],
+    corners: [
+      { index: 1, name: 'Alpine Climb', sNorm: 0.14, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 2, name: 'Summit Hairpin', sNorm: 0.36, direction: 'R', targetGear: 2, kerbSide: 'both' },
+      { index: 3, name: 'Meadow Drop', sNorm: 0.52, direction: 'R', targetGear: 3, kerbSide: 'outer' },
+      { index: 4, name: 'Valley Double Left', sNorm: 0.72, direction: 'L', targetGear: 5, kerbSide: 'both' },
+      { index: 5, name: 'Pit Sweep', sNorm: 0.9, direction: 'R', targetGear: 4, kerbSide: 'outer' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [260, 8, 0, 16, 0, 'tarmac_runoff'],
+      [315, 14, 55, 15, 0, 'tarmac_runoff'],
+      [270, 24, 210, 15, 0, 'grass'],
+      [230, 32, 345, 14, 0, 'tarmac_runoff'],
+      [155, 30, 360, 14, 0, 'gravel'],
+      [40, 20, 260, 15, 0, 'gravel'],
+      [-95, 10, 245, 15, 0, 'gravel'],
+      [-170, 6, 175, 15, -2, 'grass'],
+      [-230, 2, 100, 15, -2, 'gravel'],
+      [-175, 0, 25, 15, 0, 'tarmac_runoff'],
+      [-85, 0, 0, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 4. Albert Lakeside (ALPINE_STUDIO)
+  buildBlueprint({
+    id: 'albert_lakeside',
+    name: 'Albert Lakeside',
+    subtitle: 'Fast parkland circuit · Flat-out lakeside sweeper, S-chicane & crisp braking zones',
+    calendarBiome: 'ALPINE_STUDIO',
     biome: 'forest',
     timeOfDay: 'noon',
     difficulty: 'Medium',
+    direction: 'CW',
     isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 15,
-    runoffWidthMeters: 7.0,
-    maxAutoBankDeg: 6,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Uphill Pit Straight heading -Z (anti-clockwise means turns go LEFT first!)
-        [0, 0],
-        [0, -220],
-        // Downhill Senna S (left-right-left)
-        [-55, -310],
-        [-20, -395],
-        [-115, -455],
-        // Curva do Sol long sweeping left onto Back Straight
-        [-275, -485],
-        [-445, -430],
-        [-590, -295],
-        // Descida do Lago sweeping left
-        [-645, -140],
-        [-575, 10],
-        // Technical infield bowl (Ferradura, Laranjinha, Pinheirinho, Bico de Pato)
-        [-430, 35],
-        [-345, -60],
-        [-255, -20],
-        [-315, 105],
-        [-415, 185],
-        [-345, 290],
-        [-205, 295],
-        // Mergulho & Juncao fast left onto sweeping uphill pit climb
-        [-95, 240],
-        [-15, 145],
-      ],
-      62
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 24 },
-      { u: 0.08, y: 28 }, // pit straight crest
-      { u: 0.18, y: 8 }, // downhill Senna S plunge
-      { u: 0.34, y: 14 }, // back straight rise
-      { u: 0.52, y: 2 }, // lake basin low point
-      { u: 0.72, y: 6 }, // infield bowl
-      { u: 0.88, y: 12 }, // Juncao
-      { u: 1.0, y: 24 }, // sweeping uphill climb!
-    ],
-    widthProfile: [
-      { u: 0.0, width: 15.5 },
-      { u: 0.14, width: 13 },
-      { u: 0.56, width: 13.5 },
-      { u: 0.88, width: 15.5 },
-      { u: 1.0, width: 15.5 },
-    ],
-    bankOverrides: [{ startU: 0.88, endU: 0.97, bankDeg: 5 }],
-    sectionTags: [
-      { startU: 0.0, endU: 0.07, tag: 'boost' },
-      { startU: 0.1, endU: 0.18, tag: 'chicane' },
-      { startU: 0.27, endU: 0.38, tag: 'boost' },
-      { startU: 0.42, endU: 0.49, tag: 'gravel', side: -1 },
-      { startU: 0.7, endU: 0.78, tag: 'gravel', side: 1 },
-    ],
-    corners: [
-      { number: 1, name: 'Senna S Entry', u: 0.11, type: 'Esses', targetSpeedKmh: 120 },
-      { number: 2, name: 'Sun Sweeper', u: 0.22, type: 'Sweeper', targetSpeedKmh: 215 },
-      { number: 3, name: 'Lake Descent', u: 0.43, type: 'Sweeper', targetSpeedKmh: 150 },
-      { number: 4, name: 'Horseshoe Bend', u: 0.55, type: 'Sweeper', targetSpeedKmh: 145 },
-      { number: 5, name: 'Pine Hairpin', u: 0.66, type: 'Hairpin', targetSpeedKmh: 90 },
-      { number: 6, name: 'Duckbill', u: 0.77, type: 'Hairpin', targetSpeedKmh: 95 },
-      { number: 7, name: 'Junction Climb', u: 0.89, type: 'Sweeper', targetSpeedKmh: 175 },
-    ],
-    sectorSplitsU: [0.32, 0.68],
-    pitSide: -1,
-    grandstands: [
-      { u: 0.97, side: 1, lengthMeters: 150 },
-      { u: 0.12, side: 1, lengthMeters: 110 },
-      { u: 0.65, side: -1, lengthMeters: 120 },
-    ],
-    medalsMs: { author: 56000, gold: 61500, silver: 69000, bronze: 79000 },
-  },
-
-  // 7. Old Town Sprint (Baku-style street) — ~4.0 km, 2 km waterfront straight, 90° corners, narrow 9.5 m castle
-  {
-    id: 'old-town-sprint',
-    name: 'Old Town Sprint',
-    subtitle: 'Fortress City Circuit · 1.6 km flat-out boulevard, 90° blocks & narrow Castle Gate',
-    biome: 'urban',
-    timeOfDay: 'golden_hour',
-    difficulty: 'Medium',
-    isStreet: true,
     isCoastal: true,
-    isBonus: false,
-    hasIntendedCrossover: false,
     defaultLaps: 3,
-    baseWidthMeters: 12.5,
-    runoffWidthMeters: 1.8,
-    maxAutoBankDeg: 2,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Massive flat-out Waterfront Straight (starts at 0,0 -> continues north 450 m, plus 950 m before start!)
-        [0, 0],
-        [0, -260],
-        [0, -490],
-        // T1 90° Left
-        [-65, -555],
-        [-275, -555],
-        // T2 90° Left
-        [-340, -490],
-        [-340, -305],
-        // T3 90° Right into Old Town grid
-        [-405, -245],
-        [-585, -245],
-        // Uphill Narrow Castle Gate chicane (width tapers to 9.5 m — never under 9 m!)
-        [-650, -180],
-        [-615, -90],
-        [-680, -15],
-        [-655, 115],
-        // High-speed downhill sweeping walls toward Waterfront
-        [-560, 245],
-        [-475, 425],
-        [-365, 580],
-        // T16 90° Left onto the massive flat-out Waterfront Boulevard back to Start
-        [-215, 675],
-        [-45, 660],
-        [0, 560],
-        [0, 340],
-        [0, 170],
-      ],
-      66
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.25, y: 2 },
-      { u: 0.44, y: 16 }, // uphill Castle Gate
-      { u: 0.56, y: 14 },
-      { u: 0.72, y: 2 }, // downhill to waterfront
-      { u: 1.0, y: 0 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 13.5 },
-      { u: 0.4, width: 11.5 },
-      { u: 0.48, width: 9.5 }, // Narrow Castle Section (strictly >= 9 m)
-      { u: 0.55, width: 11.5 },
-      { u: 0.78, width: 14 },
-      { u: 1.0, width: 13.5 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.0, endU: 0.1, tag: 'boost' },
-      { startU: 0.44, endU: 0.54, tag: 'chicane' },
-      { startU: 0.78, endU: 0.99, tag: 'boost' },
-    ],
-    corners: [
-      { number: 1, name: 'Square Left', u: 0.14, type: '90-Degree', targetSpeedKmh: 95 },
-      { number: 2, name: 'Avenue Block', u: 0.23, type: '90-Degree', targetSpeedKmh: 95 },
-      { number: 3, name: 'Old Quarter', u: 0.31, type: '90-Degree', targetSpeedKmh: 105 },
-      { number: 4, name: 'Castle Gate', u: 0.48, type: 'Chicane', targetSpeedKmh: 85 },
-      { number: 5, name: 'Rampart Sweep', u: 0.65, type: 'Sweeper', targetSpeedKmh: 205 },
-      { number: 6, name: 'Harbour Launch', u: 0.79, type: '90-Degree', targetSpeedKmh: 115 },
-    ],
-    sectorSplitsU: [0.34, 0.69],
+    defaultWidthM: 14.5,
+    runoffWidthMeters: 7.5,
+    maxAutoBankDeg: 4,
     pitSide: 1,
     grandstands: [
-      { u: 0.98, side: -1, lengthMeters: 160 },
-      { u: 0.14, side: 1, lengthMeters: 100 },
-      { u: 0.79, side: -1, lengthMeters: 110 },
+      { u: 0.03, side: -1, lengthMeters: 95 },
+      { u: 0.28, side: -1, lengthMeters: 75 },
+      { u: 0.87, side: -1, lengthMeters: 85 },
     ],
-    medalsMs: { author: 65000, gold: 71500, silver: 80000, bronze: 91000 },
-  },
-
-  // 8. Neon Strip (Night street) — ~3.8 km, night race, emissive avenue lamps, long straights & chicanes
-  {
-    id: 'neon-strip',
-    name: 'Neon Strip',
-    subtitle: 'Midnight Grand Prix · Floodlit downtown boulevards, fast chicanes & heavy braking zones',
-    biome: 'urban',
-    timeOfDay: 'night',
-    difficulty: 'Medium',
-    isStreet: true,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 13.5,
-    runoffWidthMeters: 2.0,
-    maxAutoBankDeg: 3,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -260],
-        // T1-T2 Sweeping right-left chicane
-        [60, -345],
-        [35, -425],
-        // High-speed North Boulevard
-        [145, -510],
-        [355, -545],
-        [565, -515],
-        // Arena Chicane right-left-right
-        [645, -445],
-        [610, -355],
-        [695, -275],
-        // Long Neon Strip Straight heading South
-        [720, -65],
-        [710, 185],
-        [685, 425],
-        // Plaza Hairpin turning West
-        [605, 515],
-        [490, 480],
-        [435, 385],
-        // Technical Downtown Chicane
-        [310, 395],
-        [240, 475],
-        [115, 465],
-        // Sweeping Final Boulevard back to Start
-        [20, 385],
-        [0, 215],
-      ],
-      66
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.5, y: 1.5 },
-      { u: 1.0, y: 0 },
+    extraSectionTags: [
+      { startU: 0.1, endU: 0.15, tag: 'chicane', side: 0 },
+      { startU: 0.64, endU: 0.71, tag: 'chicane', side: 0 },
     ],
-    widthProfile: [
-      { u: 0.0, width: 14 },
-      { u: 0.36, width: 12 },
-      { u: 0.55, width: 14.5 },
-      { u: 0.82, width: 12 },
-      { u: 1.0, width: 14 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.01, endU: 0.07, tag: 'boost' },
-      { startU: 0.1, endU: 0.16, tag: 'chicane' },
-      { startU: 0.34, endU: 0.41, tag: 'chicane' },
-      { startU: 0.46, endU: 0.62, tag: 'boost' },
-      { startU: 0.78, endU: 0.85, tag: 'chicane' },
-    ],
+    medalTimesSec: { author: 63.5, gold: 66.7, silver: 73.0, bronze: 85.7 },
+    sectors: [0.33, 0.66, 1.0],
     corners: [
-      { number: 1, name: 'Gateway Chicane', u: 0.11, type: 'Chicane', targetSpeedKmh: 110 },
-      { number: 2, name: 'Boulevard Arc', u: 0.22, type: 'Sweeper', targetSpeedKmh: 240 },
-      { number: 3, name: 'Sphere Chicane', u: 0.37, type: 'Chicane', targetSpeedKmh: 105 },
-      { number: 4, name: 'Plaza Hairpin', u: 0.66, type: 'Hairpin', targetSpeedKmh: 95 },
-      { number: 5, name: 'Midtown S', u: 0.8, type: 'Chicane', targetSpeedKmh: 115 },
-      { number: 6, name: 'Grand Entry', u: 0.9, type: 'Sweeper', targetSpeedKmh: 185 },
+      { index: 1, name: 'Park Entry Chicane', sNorm: 0.12, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 2, name: 'Lakeside Hairpin', sNorm: 0.28, direction: 'R', targetGear: 2, kerbSide: 'inner' },
+      { index: 3, name: 'Waterfront Sweeper', sNorm: 0.48, direction: 'L', targetGear: 6, kerbSide: 'both' },
+      { index: 4, name: 'Fast S-Chicane', sNorm: 0.67, direction: 'L', targetGear: 5, kerbSide: 'both' },
+      { index: 5, name: 'Stadium Complex', sNorm: 0.87, direction: 'R', targetGear: 3, kerbSide: 'both' },
     ],
-    sectorSplitsU: [0.34, 0.67],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.98, side: -1, lengthMeters: 155 },
-      { u: 0.54, side: -1, lengthMeters: 140 },
-      { u: 0.66, side: 1, lengthMeters: 110 },
+    controlPoints: [
+      [0, 0, 0, 15, 0, 'tarmac_runoff'],
+      [250, 0, 0, 15, 0, 'tarmac_runoff'],
+      [305, 0, 38, 14, 0, 'gravel'],
+      [285, 0, 95, 14, 0, 'grass'],
+      [360, 0, 210, 14, 0, 'gravel'],
+      [310, 0, 275, 14, 0, 'grass'],
+      [185, 1, 250, 15, 0, 'grass'],
+      [65, 1, 315, 15, 0, 'grass'],
+      [-115, 0, 325, 15, 0, 'gravel'],
+      [-245, 0, 260, 14, 0, 'gravel'],
+      [-275, 0, 165, 14, 0, 'tarmac_runoff'],
+      [-215, 0, 105, 14, 0, 'tarmac_runoff'],
+      [-230, 0, 35, 14, 0, 'tarmac_runoff'],
+      [-125, 0, 0, 15, 0, 'tarmac_runoff'],
     ],
-    medalsMs: { author: 61500, gold: 67500, silver: 75500, bronze: 86000 },
-  },
+  }),
 
-  // 9. Dune Bowl (Zandvoort-style) — ~3.0 km, two steeply banked corners (19° & 18°), blind crests, dunes & sea
-  {
-    id: 'dune-bowl',
-    name: 'Dune Bowl',
-    subtitle: 'Coastal Banking Circuit · Two 19° banked bowls, blind dune crests & North Sea breeze',
+  // 5. Riviera Harbor (DESERT_PAVILION / Coastal Street)
+  buildBlueprint({
+    id: 'riviera_harbor',
+    name: 'Riviera Harbor',
+    subtitle: 'Sunlit coastal streets · Steep hillside climb, switchback hairpin & harbor chicane',
+    calendarBiome: 'DESERT_PAVILION',
     biome: 'coastal',
-    timeOfDay: 'morning',
-    difficulty: 'Medium',
-    isStreet: false,
-    isCoastal: true,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 14,
-    runoffWidthMeters: 6.5,
-    maxAutoBankDeg: 7,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -235],
-        // T1 Tarzan Hairpin (wide sweeping 180° right)
-        [50, -335],
-        [155, -340],
-        [205, -245],
-        // Gerlach kink into Hugenholtz 19° BANKED BOWL hairpin!
-        [190, -145],
-        [265, -95],
-        [345, -155],
-        [385, -255],
-        // High-speed coastal dune sweepers (Scheivlak blind crest!)
-        [495, -280],
-        [585, -195],
-        [555, -75],
-        [465, 10],
-        [515, 130],
-        // Hans Ernst chicane into 18° BANKED FINAL BOWL onto pit straight!
-        [435, 225],
-        [330, 200],
-        [245, 255],
-        [110, 260],
-        [22, 185],
-        [0, 95],
-      ],
-      56
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 3 },
-      { u: 0.14, y: 5 },
-      { u: 0.29, y: 12 }, // banked bowl rise
-      { u: 0.44, y: 20 }, // blind dune crest!
-      { u: 0.56, y: 7 }, // fast drop
-      { u: 0.72, y: 11 },
-      { u: 0.9, y: 6 },
-      { u: 1.0, y: 3 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 14.5 },
-      { u: 0.28, width: 15 },
-      { u: 0.65, width: 13 },
-      { u: 0.88, width: 15.5 },
-      { u: 1.0, width: 14.5 },
-    ],
-    bankOverrides: [
-      { startU: 0.25, endU: 0.34, bankDeg: -19 }, // 19-degree Hugenholtz banked left bowl
-      { startU: 0.85, endU: 0.95, bankDeg: 18 }, // 18-degree Luyendyk final banked right bowl
-    ],
-    sectionTags: [
-      { startU: 0.0, endU: 0.08, tag: 'boost' },
-      { startU: 0.12, endU: 0.19, tag: 'gravel', side: 1 },
-      { startU: 0.44, endU: 0.52, tag: 'gravel', side: 1 },
-      { startU: 0.73, endU: 0.8, tag: 'chicane' },
-      { startU: 0.87, endU: 0.96, tag: 'boost' },
-    ],
-    corners: [
-      { number: 1, name: 'Dune Hairpin', u: 0.13, type: 'Hairpin', targetSpeedKmh: 95 },
-      { number: 2, name: 'Hugenholtz 19° Bowl', u: 0.29, type: 'Banked', targetSpeedKmh: 155 },
-      { number: 3, name: 'Blind Crest', u: 0.44, type: 'Sweeper', targetSpeedKmh: 205 },
-      { number: 4, name: 'Sand Sweeper', u: 0.62, type: 'Sweeper', targetSpeedKmh: 185 },
-      { number: 5, name: 'Shore Chicane', u: 0.76, type: 'Chicane', targetSpeedKmh: 115 },
-      { number: 6, name: 'Final 18° Bowl', u: 0.9, type: 'Banked', targetSpeedKmh: 265 },
-    ],
-    sectorSplitsU: [0.33, 0.66],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.97, side: -1, lengthMeters: 140 },
-      { u: 0.13, side: -1, lengthMeters: 100 },
-      { u: 0.9, side: -1, lengthMeters: 120 },
-    ],
-    medalsMs: { author: 55000, gold: 60500, silver: 68000, bronze: 78000 },
-  },
-
-  // 10. Alpine Sprint (Red Bull Ring-style) — ~2.6 km, 3 big braking zones, hillside, big elevation
-  {
-    id: 'alpine-sprint',
-    name: 'Alpine Sprint',
-    subtitle: 'Styrian Hillside · Steep climb, three heavy braking hairpins & fast valley plunge',
-    biome: 'alpine',
-    timeOfDay: 'noon',
-    difficulty: 'Easy',
-    isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 15.5,
-    runoffWidthMeters: 8.0,
-    maxAutoBankDeg: 5,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -235],
-        // T1 Uphill 90° Right
-        [60, -305],
-        // Steep uphill straight with slight kink
-        [240, -355],
-        [455, -395],
-        // T3 Summit Hairpin Right
-        [545, -345],
-        [515, -245],
-        // Downhill Power Straight
-        [375, -145],
-        [255, -55],
-        // T4 Valley Braking Right -> Fast downhill double-left
-        [335, 35],
-        [435, 110],
-        [375, 225],
-        [240, 265],
-        // Rindt fast right & final sweeping right onto Pit Straight
-        [95, 240],
-        [15, 155],
-      ],
-      58
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 8 },
-      { u: 0.14, y: 18 },
-      { u: 0.34, y: 42 }, // summit hairpin at 42 m!
-      { u: 0.56, y: 14 }, // fast downhill plunge
-      { u: 0.78, y: 4 }, // valley floor
-      { u: 1.0, y: 8 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 15.5 },
-      { u: 0.34, width: 15 },
-      { u: 0.7, width: 15.5 },
-      { u: 1.0, width: 15.5 },
-    ],
-    bankOverrides: [{ startU: 0.72, endU: 0.82, bankDeg: 6 }],
-    sectionTags: [
-      { startU: 0.0, endU: 0.08, tag: 'boost' },
-      { startU: 0.16, endU: 0.28, tag: 'boost' },
-      { startU: 0.32, endU: 0.38, tag: 'gravel', side: -1 },
-      { startU: 0.58, endU: 0.65, tag: 'gravel', side: 1 },
-      { startU: 0.76, endU: 0.85, tag: 'gravel', side: -1 },
-    ],
-    corners: [
-      { number: 1, name: 'Hillside Right', u: 0.13, type: '90-Degree', targetSpeedKmh: 120 },
-      { number: 2, name: 'Summit Hairpin', u: 0.34, type: 'Hairpin', targetSpeedKmh: 82 },
-      { number: 3, name: 'Valley Brake', u: 0.57, type: 'Hairpin', targetSpeedKmh: 105 },
-      { number: 4, name: 'Meadow Double-Left', u: 0.73, type: 'Sweeper', targetSpeedKmh: 200 },
-      { number: 5, name: 'Rindt Sweep', u: 0.86, type: 'Sweeper', targetSpeedKmh: 215 },
-    ],
-    sectorSplitsU: [0.34, 0.67],
-    pitSide: 1,
-    grandstands: [
-      { u: 0.97, side: -1, lengthMeters: 145 },
-      { u: 0.13, side: -1, lengthMeters: 110 },
-      { u: 0.34, side: -1, lengthMeters: 100 },
-    ],
-    medalsMs: { author: 49500, gold: 54500, silver: 61500, bronze: 70500 },
-  },
-
-  // 11. Switchback Stadium (COTA-style) — ~4.2 km, steep uphill T1 hairpin, long esses, stadium hairpin
-  {
-    id: 'switchback-stadium',
-    name: 'Switchback Stadium',
-    subtitle: 'Austin Crest & Esses · Steep uphill Turn 1 hairpin, flowing esses & 1 km back straight',
-    biome: 'desert',
     timeOfDay: 'golden_hour',
     difficulty: 'Hard',
-    isStreet: false,
-    isCoastal: false,
-    isBonus: false,
-    hasIntendedCrossover: false,
+    direction: 'CW',
+    isStreet: true,
+    isCoastal: true,
     defaultLaps: 3,
-    baseWidthMeters: 15,
-    runoffWidthMeters: 8.0,
-    maxAutoBankDeg: 5,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        // Steep Uphill Pit Straight
-        [0, 0],
-        [0, -255],
-        // T1 Steep Blind Uphill Left Hairpin
-        [-55, -345],
-        [-135, -310],
-        // Long Flowing High-Speed Esses descending the hill
-        [-175, -195],
-        [-260, -155],
-        [-275, -45],
-        [-365, 10],
-        [-385, 130],
-        [-475, 195],
-        // Far Hairpin onto 1.0 km Back Straight
-        [-545, 315],
-        [-455, 405],
-        // Massive Back Straight heading East-North
-        [-210, 415],
-        [95, 410],
-        [385, 395],
-        // Stadium Hairpin & Multi-Apex Carousel
-        [465, 315],
-        [385, 225],
-        [425, 115],
-        [345, 20],
-        [245, 65],
-        [195, 180],
-        [95, 195],
-        [15, 125],
-      ],
-      68
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 6 },
-      { u: 0.11, y: 32 }, // dramatic 26 m climb to blind Turn 1 (~6% grade)
-      { u: 0.28, y: 12 }, // descending esses
-      { u: 0.44, y: 4 }, // back straight start
-      { u: 0.64, y: 10 }, // stadium rise
-      { u: 0.85, y: 8 },
-      { u: 1.0, y: 6 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 16 },
-      { u: 0.1, width: 17 }, // wide T1 hairpin apex
-      { u: 0.25, width: 14 },
-      { u: 0.55, width: 15.5 },
-      { u: 0.82, width: 13.5 },
-      { u: 1.0, width: 16 },
-    ],
-    bankOverrides: [{ startU: 0.78, endU: 0.85, bankDeg: 5 }],
-    sectionTags: [
-      { startU: 0.0, endU: 0.07, tag: 'boost' },
-      { startU: 0.16, endU: 0.34, tag: 'kerb' },
-      { startU: 0.45, endU: 0.61, tag: 'boost' },
-      { startU: 0.65, endU: 0.71, tag: 'gravel', side: 1 },
-    ],
-    corners: [
-      { number: 1, name: 'Crest Hairpin', u: 0.1, type: 'Hairpin', targetSpeedKmh: 78 },
-      { number: 2, name: 'Hilltop Esses', u: 0.22, type: 'Esses', targetSpeedKmh: 195 },
-      { number: 3, name: 'Mesa Hairpin', u: 0.39, type: 'Hairpin', targetSpeedKmh: 85 },
-      { number: 4, name: 'Stadium Brake', u: 0.66, type: 'Hairpin', targetSpeedKmh: 88 },
-      { number: 5, name: 'Tower Carousel', u: 0.79, type: 'Sweeper', targetSpeedKmh: 185 },
-      { number: 6, name: 'Final Left', u: 0.93, type: '90-Degree', targetSpeedKmh: 115 },
-    ],
-    sectorSplitsU: [0.35, 0.67],
-    pitSide: -1,
+    defaultWidthM: 12.5,
+    runoffWidthMeters: 2.2,
+    maxAutoBankDeg: 3,
+    pitSide: 1,
     grandstands: [
-      { u: 0.98, side: 1, lengthMeters: 160 },
-      { u: 0.1, side: 1, lengthMeters: 110 },
-      { u: 0.66, side: -1, lengthMeters: 140 },
+      { u: 0.04, side: -1, lengthMeters: 75 },
+      { u: 0.78, side: -1, lengthMeters: 80 },
     ],
-    medalsMs: { author: 69500, gold: 76500, silver: 85500, bronze: 97000 },
-  },
+    extraSectionTags: [
+      { startU: 0.54, endU: 0.62, tag: 'tunnel', side: 0 },
+      { startU: 0.8, endU: 0.86, tag: 'chicane', side: 0 },
+    ],
+    medalTimesSec: { author: 66.0, gold: 69.3, silver: 75.9, bronze: 89.1 },
+    sectors: [0.34, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Chapel Right', sNorm: 0.1, direction: 'R', targetGear: 2, kerbSide: 'inner' },
+      { index: 2, name: 'Palace Square', sNorm: 0.27, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 3, name: 'Grand Hotel Hairpin', sNorm: 0.41, direction: 'L', targetGear: 1, kerbSide: 'inner' },
+      { index: 4, name: 'Coastal Tunnel Exit', sNorm: 0.62, direction: 'L', targetGear: 2, kerbSide: 'both' },
+      { index: 5, name: 'Marina Pool Chicane', sNorm: 0.82, direction: 'R', targetGear: 3, kerbSide: 'both' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 13, 0, 'street_wall'],
+      [180, 2, 0, 13, 0, 'street_wall'],
+      [215, 6, 40, 12.5, 0, 'street_wall'],
+      [245, 18, 150, 12.5, 0, 'street_wall'],
+      [205, 22, 235, 12.5, 0, 'street_wall'],
+      [140, 18, 265, 12, 0, 'street_wall'],
+      [105, 12, 215, 12, 0, 'street_wall'],
+      [155, 8, 175, 12, 0, 'street_wall'],
+      [125, 4, 125, 12.5, 0, 'street_wall'],
+      [35, 2, 145, 13, 0, 'street_wall'],
+      [-115, 1, 165, 13, 0, 'street_wall'],
+      [-215, 0, 125, 12.5, 0, 'street_wall'],
+      [-220, 0, 55, 12.5, 0, 'street_wall'],
+      [-150, 0, 30, 12.5, 0, 'street_wall'],
+      [-90, 0, 5, 13, 0, 'street_wall'],
+    ],
+  }),
 
-  // 12. Twilight Marina (Yas-style) — ~3.5 km, dusk, hotel bridge over track, two hairpins, long straights
-  {
-    id: 'twilight-marina',
-    name: 'Twilight Marina',
-    subtitle: 'Dusk Harbour Grand Prix · Twin power straights, illuminated hotel arch & sweeping marina',
+  // 6. Sakhir Dunes (DESERT_PAVILION)
+  buildBlueprint({
+    id: 'sakhir_dunes',
+    name: 'Sakhir Dunes',
+    subtitle: 'Floodlit desert oasis · Heavy braking hairpins, sweeping S-curves & wide tarmac runoffs',
+    calendarBiome: 'DESERT_PAVILION',
     biome: 'desert',
     timeOfDay: 'dusk',
-    difficulty: 'Easy',
-    isStreet: false,
-    isCoastal: true,
-    isBonus: false,
-    hasIntendedCrossover: false,
-    defaultLaps: 3,
-    baseWidthMeters: 15,
-    runoffWidthMeters: 6.5,
-    maxAutoBankDeg: 5,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -235],
-        // T1 sweeping left into fast esses
-        [-65, -335],
-        [-175, -365],
-        [-255, -285],
-        // North Hairpin turning onto First Long Straight
-        [-355, -305],
-        [-395, -210],
-        [-285, -145],
-        // 800 m Long Straight heading South-West -> South
-        [-255, 85],
-        [-235, 345],
-        // Tight Marina Hairpin turning back North-East on Parallel Second Straight
-        [-155, 435],
-        [-55, 415],
-        [-35, 305],
-        // Second Straight parallel to first
-        [45, 195],
-        [155, 165],
-        // Marina Hotel Sweepers & Illuminated Arch Overpass
-        [245, 225],
-        [330, 160],
-        [315, 45],
-        [210, 5],
-        [105, 85],
-        [20, 95],
-      ],
-      64
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 1 },
-      { u: 0.22, y: 5 },
-      { u: 0.55, y: 1.5 },
-      { u: 0.82, y: 2.5 },
-      { u: 1.0, y: 1 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 15.5 },
-      { u: 0.25, width: 14 },
-      { u: 0.55, width: 15.5 },
-      { u: 0.82, width: 13.5 },
-      { u: 1.0, width: 15.5 },
-    ],
-    bankOverrides: [{ startU: 0.51, endU: 0.58, bankDeg: 6 }],
-    sectionTags: [
-      { startU: 0.01, endU: 0.07, tag: 'boost' },
-      { startU: 0.31, endU: 0.47, tag: 'boost' },
-      { startU: 0.59, endU: 0.69, tag: 'boost' },
-      { startU: 0.77, endU: 0.84, tag: 'tunnel' }, // Hotel canopy arch over track!
-    ],
-    corners: [
-      { number: 1, name: 'Marina Left', u: 0.1, type: 'Sweeper', targetSpeedKmh: 175 },
-      { number: 2, name: 'North Hairpin', u: 0.25, type: 'Hairpin', targetSpeedKmh: 85 },
-      { number: 3, name: 'South Hairpin', u: 0.53, type: 'Hairpin', targetSpeedKmh: 92 },
-      { number: 4, name: 'Pier Sweep', u: 0.71, type: 'Sweeper', targetSpeedKmh: 165 },
-      { number: 5, name: 'Hotel Arch', u: 0.81, type: '90-Degree', targetSpeedKmh: 130 },
-      { number: 6, name: 'Yacht Exit', u: 0.92, type: 'Sweeper', targetSpeedKmh: 160 },
-    ],
-    sectorSplitsU: [0.33, 0.66],
-    pitSide: -1,
-    grandstands: [
-      { u: 0.98, side: 1, lengthMeters: 150 },
-      { u: 0.25, side: 1, lengthMeters: 110 },
-      { u: 0.53, side: -1, lengthMeters: 130 },
-    ],
-    medalsMs: { author: 58500, gold: 64500, silver: 72000, bronze: 82500 },
-  },
-
-  // 13. BONUS: Super Ring (High-Banked Oval Speedway) — ~2.8 km, 22° banked tri-oval
-  {
-    id: 'super-ring',
-    name: 'Super Ring',
-    subtitle: 'Bonus Speedway · 22° high-banked oval, flat-out drafting lines & 330 km/h slingshots',
-    biome: 'nordic',
-    timeOfDay: 'noon',
-    difficulty: 'Easy',
+    difficulty: 'Medium',
+    direction: 'CW',
     isStreet: false,
     isCoastal: false,
-    isBonus: true,
-    hasIntendedCrossover: false,
-    defaultLaps: 4,
-    baseWidthMeters: 18,
-    runoffWidthMeters: 4.5,
-    maxAutoBankDeg: 10,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -280],
-        [15, -455],
-        // Turns 1 & 2 sweeping banked right
-        [105, -625],
-        [265, -700],
-        [435, -625],
-        [525, -455],
-        // Long Backstretch
-        [535, -165],
-        [535, 165],
-        // Turns 3 & 4 sweeping banked right
-        [455, 365],
-        [275, 450],
-        [95, 365],
-        [10, 195],
-      ],
-      70
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.25, y: 4 },
-      { u: 0.5, y: 0 },
-      { u: 0.75, y: 4 },
-      { u: 1.0, y: 0 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 18 },
-      { u: 0.5, width: 18 },
-      { u: 1.0, width: 18 },
-    ],
-    bankOverrides: [
-      { startU: 0.14, endU: 0.37, bankDeg: 22 },
-      { startU: 0.64, endU: 0.87, bankDeg: 22 },
-    ],
-    sectionTags: [
-      { startU: 0.01, endU: 0.12, tag: 'boost' },
-      { startU: 0.43, endU: 0.58, tag: 'boost' },
-    ],
-    corners: [
-      { number: 1, name: 'North Bowl 22°', u: 0.25, type: 'Banked', targetSpeedKmh: 310 },
-      { number: 2, name: 'South Bowl 22°', u: 0.75, type: 'Banked', targetSpeedKmh: 310 },
-    ],
-    sectorSplitsU: [0.33, 0.67],
+    defaultLaps: 3,
+    defaultWidthM: 15.5,
+    runoffWidthMeters: 9.5,
+    maxAutoBankDeg: 5,
     pitSide: 1,
     grandstands: [
-      { u: 0.96, side: -1, lengthMeters: 220 },
-      { u: 0.04, side: -1, lengthMeters: 220 },
-      { u: 0.5, side: 1, lengthMeters: 180 },
+      { u: 0.03, side: -1, lengthMeters: 105 },
+      { u: 0.14, side: -1, lengthMeters: 80 },
+      { u: 0.89, side: -1, lengthMeters: 85 },
     ],
-    medalsMs: { author: 34500, gold: 38000, silver: 43000, bronze: 49500 },
-  },
+    medalTimesSec: { author: 67.0, gold: 70.4, silver: 77.1, bronze: 90.5 },
+    sectors: [0.33, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Oasis Hairpin', sNorm: 0.14, direction: 'R', targetGear: 2, kerbSide: 'both' },
+      { index: 2, name: 'Dune Right', sNorm: 0.3, direction: 'R', targetGear: 3, kerbSide: 'outer' },
+      { index: 3, name: 'Desert S-Curves', sNorm: 0.48, direction: 'L', targetGear: 5, kerbSide: 'both' },
+      { index: 4, name: 'Off-Camber Left', sNorm: 0.62, direction: 'L', targetGear: 2, kerbSide: 'both' },
+      { index: 5, name: 'Final Right', sNorm: 0.89, direction: 'R', targetGear: 3, kerbSide: 'outer' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [320, 0, 0, 16, 0, 'tarmac_runoff'],
+      [355, 2, 42, 15, 0, 'tarmac_runoff'],
+      [275, 4, 85, 15, 0, 'tarmac_runoff'],
+      [315, 6, 215, 15, 0, 'tarmac_runoff'],
+      [245, 7, 290, 15, 0, 'gravel'],
+      [140, 5, 250, 15, 0, 'tarmac_runoff'],
+      [70, 4, 305, 15, 0, 'tarmac_runoff'],
+      [-35, 3, 285, 14.5, -2, 'tarmac_runoff'],
+      [-135, 2, 345, 15, 0, 'tarmac_runoff'],
+      [-265, 1, 270, 15, 0, 'gravel'],
+      [-295, 0, 145, 15, 0, 'tarmac_runoff'],
+      [-200, 0, 45, 15.5, 0, 'tarmac_runoff'],
+      [-100, 0, 0, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
 
-  // 14. BONUS: Kart Garden — ~0.92 km, tight technical kart track
-  {
-    id: 'kart-garden',
-    name: 'Kart Garden',
-    subtitle: 'Bonus Circuit · Tight 0.92 km technical karting park with rapid switchbacks',
-    biome: 'nordic',
-    timeOfDay: 'morning',
-    difficulty: 'Medium',
+  // 7. Austin Mesa (DESERT_PAVILION)
+  buildBlueprint({
+    id: 'austin_mesa',
+    name: 'Austin Mesa',
+    subtitle: 'Red-rock ridge circuit · Blind uphill Turn 1, flowing canyon esses & triple-apex stadium',
+    calendarBiome: 'DESERT_PAVILION',
+    biome: 'desert',
+    timeOfDay: 'golden_hour',
+    difficulty: 'Hard',
+    direction: 'CCW',
     isStreet: false,
     isCoastal: false,
-    isBonus: true,
-    hasIntendedCrossover: false,
-    defaultLaps: 4,
-    baseWidthMeters: 10,
-    runoffWidthMeters: 4.0,
-    maxAutoBankDeg: 3,
-    controlPointsXZ: subdivideLoopXZ(
-      [
-        [0, 0],
-        [0, -165],
-        // Tight right hairpin
-        [36, -210],
-        [86, -195],
-        [92, -135],
-        // Rapid S-bends
-        [145, -100],
-        [185, -135],
-        [225, -90],
-        [215, -25],
-        // Garden Hairpin & return switchbacks
-        [150, 15],
-        [175, 85],
-        [115, 130],
-        [55, 85],
-        [10, 105],
-        [-8, 55],
-      ],
-      28
-    ),
-    elevationProfile: [
-      { u: 0.0, y: 0 },
-      { u: 0.4, y: 3.5 },
-      { u: 0.75, y: 1.5 },
-      { u: 1.0, y: 0 },
-    ],
-    widthProfile: [
-      { u: 0.0, width: 10.5 },
-      { u: 0.5, width: 9.5 },
-      { u: 1.0, width: 10.5 },
-    ],
-    bankOverrides: [],
-    sectionTags: [
-      { startU: 0.01, endU: 0.14, tag: 'boost' },
-      { startU: 0.35, endU: 0.48, tag: 'chicane' },
-      { startU: 0.7, endU: 0.82, tag: 'gravel', side: 1 },
-    ],
-    corners: [
-      { number: 1, name: 'Birch Hairpin', u: 0.21, type: 'Hairpin', targetSpeedKmh: 72 },
-      { number: 2, name: 'Garden Esses', u: 0.42, type: 'Esses', targetSpeedKmh: 105 },
-      { number: 3, name: 'Pond Turn', u: 0.62, type: 'Hairpin', targetSpeedKmh: 78 },
-      { number: 4, name: 'Paddock Switch', u: 0.83, type: 'Chicane', targetSpeedKmh: 82 },
-    ],
-    sectorSplitsU: [0.33, 0.67],
+    defaultLaps: 3,
+    defaultWidthM: 15.5,
+    runoffWidthMeters: 9.0,
+    maxAutoBankDeg: 5,
     pitSide: -1,
     grandstands: [
-      { u: 0.96, side: 1, lengthMeters: 75 },
-      { u: 0.42, side: -1, lengthMeters: 65 },
+      { u: 0.03, side: 1, lengthMeters: 100 },
+      { u: 0.11, side: 1, lengthMeters: 80 },
+      { u: 0.83, side: 1, lengthMeters: 90 },
     ],
-    medalsMs: { author: 24500, gold: 27500, silver: 31500, bronze: 36500 },
-  },
+    medalTimesSec: { author: 70.0, gold: 73.5, silver: 80.5, bronze: 94.5 },
+    sectors: [0.34, 0.69, 1.0],
+    corners: [
+      { index: 1, name: 'Mesa Summit Left', sNorm: 0.11, direction: 'L', targetGear: 2, kerbSide: 'both' },
+      { index: 2, name: 'Canyon Esses', sNorm: 0.27, direction: 'R', targetGear: 5, kerbSide: 'both' },
+      { index: 3, name: 'Far Hairpin', sNorm: 0.47, direction: 'L', targetGear: 2, kerbSide: 'inner' },
+      { index: 4, name: 'Back Straight Braking', sNorm: 0.69, direction: 'L', targetGear: 2, kerbSide: 'both' },
+      { index: 5, name: 'Triple Apex Stadium', sNorm: 0.83, direction: 'R', targetGear: 4, kerbSide: 'inner' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [230, 18, 0, 16, 0, 'tarmac_runoff'],
+      [255, 22, -55, 15, 0, 'tarmac_runoff'],
+      [170, 14, -100, 15, 0, 'tarmac_runoff'],
+      [195, 10, -195, 15, 0, 'tarmac_runoff'],
+      [125, 6, -265, 15, 0, 'tarmac_runoff'],
+      [155, 4, -365, 15, 0, 'gravel'],
+      [65, 2, -430, 14.5, 0, 'tarmac_runoff'],
+      [-85, 2, -395, 15.5, 0, 'tarmac_runoff'],
+      [-305, 1, -295, 16, 0, 'tarmac_runoff'],
+      [-335, 1, -185, 15, 0, 'tarmac_runoff'],
+      [-230, 0, -145, 15, 2, 'tarmac_runoff'],
+      [-245, 0, -65, 15, 0, 'tarmac_runoff'],
+      [-145, 0, -10, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 8. Northampton Airfield (NORDIC_GLACIER)
+  buildBlueprint({
+    id: 'northampton_airfield',
+    name: 'Northampton Airfield',
+    subtitle: 'High-downforce airfield · Flat-out sweepers, rhythmic S-complex & wide overtaking lines',
+    calendarBiome: 'NORDIC_GLACIER',
+    biome: 'nordic',
+    timeOfDay: 'overcast',
+    difficulty: 'Medium',
+    direction: 'CW',
+    isStreet: false,
+    isCoastal: false,
+    defaultLaps: 3,
+    defaultWidthM: 16.0,
+    runoffWidthMeters: 9.5,
+    maxAutoBankDeg: 4,
+    pitSide: 1,
+    grandstands: [
+      { u: 0.03, side: -1, lengthMeters: 105 },
+      { u: 0.45, side: -1, lengthMeters: 85 },
+      { u: 0.9, side: -1, lengthMeters: 90 },
+    ],
+    extraSectionTags: [
+      { startU: 0.87, endU: 0.93, tag: 'chicane', side: 0 },
+    ],
+    medalTimesSec: { author: 68.5, gold: 71.9, silver: 78.8, bronze: 92.5 },
+    sectors: [0.33, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Abbey Fast Right', sNorm: 0.1, direction: 'R', targetGear: 6, kerbSide: 'both' },
+      { index: 2, name: 'Loop Complex', sNorm: 0.24, direction: 'L', targetGear: 2, kerbSide: 'inner' },
+      { index: 3, name: 'Hangar Sweeper', sNorm: 0.45, direction: 'R', targetGear: 6, kerbSide: 'outer' },
+      { index: 4, name: 'Airfield Esses', sNorm: 0.63, direction: 'L', targetGear: 5, kerbSide: 'both' },
+      { index: 5, name: 'Club Chicane', sNorm: 0.9, direction: 'R', targetGear: 3, kerbSide: 'both' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 16, 0, 'tarmac_runoff'],
+      [240, 0, 0, 16, 0, 'tarmac_runoff'],
+      [335, 0, 55, 16, 0, 'tarmac_runoff'],
+      [315, 1, 145, 15, 0, 'gravel'],
+      [245, 1, 160, 15, 0, 'tarmac_runoff'],
+      [285, 2, 265, 16, 0, 'grass'],
+      [210, 2, 385, 16, 0, 'gravel'],
+      [60, 2, 410, 16, 0, 'grass'],
+      [-55, 1, 355, 15.5, 0, 'tarmac_runoff'],
+      [-140, 1, 395, 15.5, 0, 'tarmac_runoff'],
+      [-265, 1, 330, 16, 0, 'gravel'],
+      [-335, 0, 200, 16, 0, 'gravel'],
+      [-265, 0, 80, 15.5, 0, 'tarmac_runoff'],
+      [-165, 0, 30, 15.5, 0, 'tarmac_runoff'],
+      [-85, 0, 0, 16, 0, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 9. North Sea Bowl (NORDIC_GLACIER / Coastal Banked Dunes)
+  buildBlueprint({
+    id: 'north_sea_bowl',
+    name: 'North Sea Bowl',
+    subtitle: 'Banked coastal dune rollercoaster · Steep 14° & 16° bowls with sweeping ridge descents',
+    calendarBiome: 'NORDIC_GLACIER',
+    biome: 'coastal',
+    timeOfDay: 'overcast',
+    difficulty: 'Medium',
+    direction: 'CW',
+    isStreet: false,
+    isCoastal: true,
+    defaultLaps: 3,
+    defaultWidthM: 14.0,
+    runoffWidthMeters: 7.5,
+    maxAutoBankDeg: 6,
+    pitSide: 1,
+    grandstands: [
+      { u: 0.03, side: -1, lengthMeters: 90 },
+      { u: 0.28, side: -1, lengthMeters: 70 },
+      { u: 0.9, side: -1, lengthMeters: 80 },
+    ],
+    medalTimesSec: { author: 59.5, gold: 62.5, silver: 68.4, bronze: 80.3 },
+    sectors: [0.34, 0.68, 1.0],
+    corners: [
+      { index: 1, name: 'Dune Hairpin', sNorm: 0.13, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 2, name: 'Banked Bowl', sNorm: 0.28, direction: 'L', targetGear: 4, kerbSide: 'inner' },
+      { index: 3, name: 'Coastal Ridge', sNorm: 0.52, direction: 'R', targetGear: 5, kerbSide: 'both' },
+      { index: 4, name: 'Chicane Dip', sNorm: 0.74, direction: 'R', targetGear: 3, kerbSide: 'both' },
+      { index: 5, name: 'Final 18-Deg Bank', sNorm: 0.9, direction: 'R', targetGear: 6, kerbSide: 'outer' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 15, 0, 'tarmac_runoff'],
+      [250, 0, 0, 15, 0, 'gravel'],
+      [305, 1, 55, 14, 6, 'gravel'],
+      [235, 3, 120, 14, -14, 'gravel'],
+      [255, 9, 230, 14, 0, 'grass'],
+      [175, 12, 325, 14, 4, 'gravel'],
+      [45, 10, 345, 14, 2, 'grass'],
+      [-90, 6, 295, 14, 0, 'gravel'],
+      [-185, 3, 240, 14, 0, 'gravel'],
+      [-245, 1, 145, 14.5, 8, 'gravel'],
+      [-215, 0, 45, 15, 16, 'tarmac_runoff'],
+      [-110, 0, 0, 15, 6, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 10. Mie Figure-Eight (NORDIC_GLACIER — 10m+ bridge crossover)
+  buildBlueprint({
+    id: 'mie_figure_eight',
+    name: 'Mie Figure-Eight',
+    subtitle: 'Iconic crossover figure-eight · Rhythmic esses, underpass dip & 11 m viaduct overpass',
+    calendarBiome: 'NORDIC_GLACIER',
+    biome: 'nordic',
+    timeOfDay: 'morning',
+    difficulty: 'Hard',
+    direction: 'CW',
+    isStreet: false,
+    isCoastal: false,
+    hasIntendedCrossover: true,
+    defaultLaps: 3,
+    defaultWidthM: 14.5,
+    runoffWidthMeters: 8.0,
+    maxAutoBankDeg: 5,
+    pitSide: 1,
+    grandstands: [
+      { u: 0.03, side: -1, lengthMeters: 95 },
+      { u: 0.24, side: -1, lengthMeters: 80 },
+      { u: 0.86, side: -1, lengthMeters: 80 },
+    ],
+    extraSectionTags: [
+      { startU: 0.78, endU: 0.94, tag: 'bridge', side: 0 },
+    ],
+    medalTimesSec: { author: 71.0, gold: 74.6, silver: 81.7, bronze: 95.9 },
+    sectors: [0.33, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Fast Entry Right', sNorm: 0.09, direction: 'R', targetGear: 5, kerbSide: 'both' },
+      { index: 2, name: 'Rhythmic Esses', sNorm: 0.24, direction: 'L', targetGear: 4, kerbSide: 'both' },
+      { index: 3, name: 'Underpass Dip', sNorm: 0.43, direction: 'R', targetGear: 3, kerbSide: 'inner' },
+      { index: 4, name: 'West Spoon Curve', sNorm: 0.65, direction: 'L', targetGear: 4, kerbSide: 'both' },
+      { index: 5, name: 'Overpass 130R & Chicane', sNorm: 0.86, direction: 'L', targetGear: 6, kerbSide: 'both' },
+    ],
+    controlPoints: [
+      [0, 10, 0, 15.5, 0, 'tarmac_runoff'],
+      [240, 8, 0, 15.5, 0, 'gravel'],
+      [315, 6, 65, 14.5, 0, 'gravel'],
+      [260, 5, 140, 14.5, 0, 'grass'],
+      [295, 5, 220, 14.5, 0, 'grass'],
+      [225, 4, 285, 14.5, 0, 'gravel'],
+      [110, 1, 255, 14.5, 0, 'gravel'],
+      [0, 0, 180, 14.5, 0, 'tarmac_runoff'],
+      [-115, 0, 115, 14.5, 0, 'gravel'],
+      [-255, 2, 85, 14.5, 0, 'gravel'],
+      [-335, 4, 155, 14.5, 0, 'gravel'],
+      [-295, 6, 265, 14.5, 0, 'grass'],
+      [-170, 9, 275, 15, 0, 'grass'],
+      [-35, 11, 195, 15, 0, 'tarmac_runoff'],
+      [18, 11, 95, 15, 0, 'tarmac_runoff'],
+      [-60, 10, 62, 15, 0, 'tarmac_runoff'],
+      [-125, 10, 36, 15, 0, 'tarmac_runoff'],
+      [-110, 10, 4, 15, 0, 'tarmac_runoff'],
+      [-55, 10, 0, 15.5, 0, 'tarmac_runoff'],
+    ],
+  }),
+
+  // 11. Marina Nocturne (TWILIGHT_ARCHITECTURE — Floodlit Night Street)
+  buildBlueprint({
+    id: 'marina_nocturne',
+    name: 'Marina Nocturne',
+    subtitle: 'Floodlit bayfront street grid · Tight 90-degree walls, esplanade bridge & sweeping bayfront',
+    calendarBiome: 'TWILIGHT_ARCHITECTURE',
+    biome: 'urban',
+    timeOfDay: 'night',
+    difficulty: 'Hard',
+    direction: 'CCW',
+    isStreet: true,
+    isCoastal: true,
+    defaultLaps: 3,
+    defaultWidthM: 13.5,
+    runoffWidthMeters: 2.2,
+    maxAutoBankDeg: 3,
+    pitSide: -1,
+    grandstands: [
+      { u: 0.03, side: 1, lengthMeters: 90 },
+      { u: 0.69, side: 1, lengthMeters: 80 },
+      { u: 0.88, side: 1, lengthMeters: 85 },
+    ],
+    extraSectionTags: [
+      { startU: 0.09, endU: 0.14, tag: 'chicane', side: 0 },
+    ],
+    medalTimesSec: { author: 69.0, gold: 72.5, silver: 79.4, bronze: 93.2 },
+    sectors: [0.33, 0.67, 1.0],
+    corners: [
+      { index: 1, name: 'Harbor Chicane', sNorm: 0.11, direction: 'L', targetGear: 3, kerbSide: 'both' },
+      { index: 2, name: 'Boulevard 90', sNorm: 0.3, direction: 'R', targetGear: 2, kerbSide: 'inner' },
+      { index: 3, name: 'Memorial Hairpin', sNorm: 0.49, direction: 'L', targetGear: 2, kerbSide: 'inner' },
+      { index: 4, name: 'Esplanade Bridge', sNorm: 0.69, direction: 'L', targetGear: 4, kerbSide: 'both' },
+      { index: 5, name: 'Bayfront Sweep', sNorm: 0.88, direction: 'L', targetGear: 5, kerbSide: 'outer' },
+    ],
+    controlPoints: [
+      [0, 0, 0, 14, 0, 'street_wall'],
+      [235, 0, 0, 14, 0, 'street_wall'],
+      [270, 0, -45, 13.5, 0, 'street_wall'],
+      [240, 0, -95, 13.5, 0, 'street_wall'],
+      [305, 0, -210, 13.5, 0, 'street_wall'],
+      [230, 0, -295, 13.5, 0, 'street_wall'],
+      [95, 0, -275, 13.5, 0, 'street_wall'],
+      [30, 0, -335, 13.5, 0, 'street_wall'],
+      [-115, 1, -315, 13.5, 0, 'street_wall'],
+      [-245, 2, -235, 13.5, 0, 'street_wall'],
+      [-275, 1, -135, 13.5, 0, 'street_wall'],
+      [-205, 0, -95, 13.5, 0, 'street_wall'],
+      [-215, 0, -25, 13.5, 0, 'street_wall'],
+      [-115, 0, 0, 14, 0, 'street_wall'],
+    ],
+  }),
+
+  // 12. Paulista Bowl (TWILIGHT_ARCHITECTURE — Counter-clockwise Amphitheatre)
+  buildBlueprint({
+    id: 'paulista_bowl',
+    name: 'Paulista Bowl',
+    subtitle: 'Counter-clockwise hillside bowl · Plunging S-entry, infield hairpin & flat-out climb',
+    calendarBiome: 'TWILIGHT_ARCHITECTURE',
+    biome: 'twilight',
+    timeOfDay: 'dusk',
+    difficulty: 'Medium',
+    direction: 'CCW',
+    isStreet: false,
+    isCoastal: false,
+    defaultLaps: 3,
+    defaultWidthM: 15.0,
+    runoffWidthMeters: 8.5,
+    maxAutoBankDeg: 5,
+    pitSide: -1,
+    grandstands: [
+      { u: 0.03, side: 1, lengthMeters: 95 },
+      { u: 0.28, side: 1, lengthMeters: 75 },
+      { u: 0.85, side: 1, lengthMeters: 85 },
+    ],
+    medalTimesSec: { author: 57.5, gold: 60.4, silver: 66.1, bronze: 77.6 },
+    sectors: [0.32, 0.68, 1.0],
+    corners: [
+      { index: 1, name: 'Plunge Esses', sNorm: 0.13, direction: 'L', targetGear: 3, kerbSide: 'both' },
+      { index: 2, name: 'Sun Curve', sNorm: 0.28, direction: 'L', targetGear: 5, kerbSide: 'inner' },
+      { index: 3, name: 'Lake Descent', sNorm: 0.46, direction: 'L', targetGear: 3, kerbSide: 'both' },
+      { index: 4, name: 'Infield Hairpin', sNorm: 0.65, direction: 'R', targetGear: 2, kerbSide: 'both' },
+      { index: 5, name: 'Junction Climb', sNorm: 0.85, direction: 'L', targetGear: 4, kerbSide: 'inner' },
+    ],
+    controlPoints: [
+      [0, 10, 0, 15.5, 0, 'tarmac_runoff'],
+      [235, 12, 0, 15.5, 0, 'tarmac_runoff'],
+      [285, 6, -45, 14.5, 0, 'tarmac_runoff'],
+      [245, 2, -105, 14.5, 0, 'grass'],
+      [270, 0, -225, 15, 2, 'gravel'],
+      [155, -2, -310, 15, 0, 'grass'],
+      [25, -4, -270, 14.5, 0, 'tarmac_runoff'],
+      [-55, -5, -195, 14.5, 0, 'grass'],
+      [5, -3, -145, 14.5, 0, 'tarmac_runoff'],
+      [-65, -2, -95, 14.5, 0, 'tarmac_runoff'],
+      [-195, 0, -145, 15, 0, 'gravel'],
+      [-255, 3, -65, 15, 2, 'tarmac_runoff'],
+      [-145, 7, -10, 15.5, 0, 'tarmac_runoff'],
+    ],
+  }),
 ];

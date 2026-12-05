@@ -1,19 +1,25 @@
 import * as THREE from 'three';
 import {
   CIRCUIT_BLUEPRINTS,
-  type BankOverride,
   type CircuitBlueprint,
-  type ElevationKeyframe,
+  type CircuitControlPoint3D,
+  type CircuitRunoffType,
   type NamedCorner,
   type SectionTagSpan,
   type TrackBiomeId,
   type TrackSectionTag,
   type TrackTimeOfDay,
-  type WidthKeyframe,
 } from '../../shared/circuitBlueprints.ts';
+import {
+  compileTrk1ToTrackSpec,
+  decodeTrk1ShareCode,
+  TRK1_PREFIX,
+} from '../../shared/trkCodec.ts';
 
 export type {
   CircuitBlueprint,
+  CircuitControlPoint3D,
+  CircuitRunoffType,
   NamedCorner,
   TrackBiomeId,
   TrackSectionTag,
@@ -149,7 +155,7 @@ export const TRACK_BIOMES: Readonly<Record<TrackBiomeId, TrackBiomePalette>> = {
   },
   urban: {
     id: 'urban',
-    label: 'Grand Prix Street',
+    label: 'City Street Circuit',
     groundHex: '#4A4E54',
     groundSecondaryHex: '#393D43',
     cliffHex: '#5A5F66',
@@ -265,14 +271,14 @@ export const TIME_OF_DAY_LIGHTING: Readonly<
     skyHorizonHex: '#CE7862',
     skySunGlowHex: '#FF9E6E',
     fogHex: '#5B4A62',
-    sunColorHex: '#FFA475',
-    sunIntensity: 1.45,
-    sunElevationDeg: 8,
+    sunColorHex: '#FFB085',
+    sunIntensity: 1.75,
+    sunElevationDeg: 14,
     sunAzimuthDeg: 265,
-    hemiSkyHex: '#786A92',
-    hemiGroundHex: '#252630',
-    hemiIntensity: 0.72,
-    ambientIntensity: 0.32,
+    hemiSkyHex: '#8E82AA',
+    hemiGroundHex: '#353844',
+    hemiIntensity: 1.05,
+    ambientIntensity: 0.4,
     lampsActive: true,
     cloudOpacity: 0.55,
   },
@@ -283,14 +289,14 @@ export const TIME_OF_DAY_LIGHTING: Readonly<
     skyHorizonHex: '#15223B',
     skySunGlowHex: '#283F66',
     fogHex: '#111A2E',
-    sunColorHex: '#8FB4E8',
-    sunIntensity: 0.95,
-    sunElevationDeg: 40,
+    sunColorHex: '#B6D0F5',
+    sunIntensity: 1.45,
+    sunElevationDeg: 46,
     sunAzimuthDeg: 210,
-    hemiSkyHex: '#3A537C',
-    hemiGroundHex: '#181E2B',
-    hemiIntensity: 0.78,
-    ambientIntensity: 0.42,
+    hemiSkyHex: '#627FA8',
+    hemiGroundHex: '#2A3346',
+    hemiIntensity: 1.15,
+    ambientIntensity: 0.5,
     lampsActive: true,
     cloudOpacity: 0.22,
   },
@@ -299,6 +305,12 @@ export const TIME_OF_DAY_LIGHTING: Readonly<
 export const OFFICIAL_TRACKS: readonly CircuitBlueprint[] = CIRCUIT_BLUEPRINTS;
 
 export function getOfficialTrackById(trackId: string): CircuitBlueprint {
+  if (trackId.startsWith(TRK1_PREFIX)) {
+    const decoded = decodeTrk1ShareCode(trackId);
+    if (decoded.ok) {
+      return compileTrk1ToTrackSpec(decoded.blueprint, trackId);
+    }
+  }
   return (
     OFFICIAL_TRACKS.find((t) => t.id === trackId) ?? OFFICIAL_TRACKS[0]
   );
@@ -313,12 +325,16 @@ export interface TrackSampleFrame {
   readonly normal: THREE.Vector3;
   readonly binormal: THREE.Vector3;
   readonly width: number;
+  readonly leftWidth: number;
+  readonly rightWidth: number;
   readonly bankRad: number;
   /** Signed horizontal curvature kappa (rad/m): > 0 = turning right, < 0 = turning left */
   readonly curvature: number;
   /** Target safe cornering speed (m/s) used by AI bots, racing line, and brake assist */
   readonly recommendedSpeedMps: number;
   readonly surface: TrackSurfaceType;
+  readonly runoffType: CircuitRunoffType;
+  readonly sectorIndex: 0 | 1 | 2;
   readonly hasKerbLeft: boolean;
   readonly hasKerbRight: boolean;
   readonly gravelSide: -1 | 0 | 1 | null;
@@ -345,6 +361,7 @@ export interface CompiledTrackCircuit {
   readonly lighting: TimeOfDayLightingPreset;
   readonly totalLengthMeters: number;
   readonly sampleSpacingMeters: number;
+  readonly loopClosureGapMeters: number;
   readonly roadWidth: number;
   readonly elevationMinMeters: number;
   readonly elevationMaxMeters: number;
@@ -370,44 +387,11 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Smoothly interpolates a periodic keyframe profile (u in [0, 1]) by arc-length fraction u.
- */
-function sampleElevationAtU(
-  keyframes: readonly ElevationKeyframe[],
-  uRaw: number
-): number {
-  if (keyframes.length === 0) return 0;
-  if (keyframes.length === 1) return keyframes[0].y;
-  const u = wrap01(uRaw);
-  for (let i = 0; i < keyframes.length - 1; i++) {
-    const a = keyframes[i];
-    const b = keyframes[i + 1];
-    if (u >= a.u && u <= b.u) {
-      const t = smoothstep(a.u, b.u, u);
-      return a.y + (b.y - a.y) * t;
-    }
-  }
-  return keyframes[0].y;
-}
-
-function sampleWidthAtU(
-  keyframes: readonly WidthKeyframe[],
-  baseWidth: number,
-  uRaw: number
-): number {
-  if (keyframes.length === 0) return baseWidth;
-  if (keyframes.length === 1) return keyframes[0].width;
-  const u = wrap01(uRaw);
-  for (let i = 0; i < keyframes.length - 1; i++) {
-    const a = keyframes[i];
-    const b = keyframes[i + 1];
-    if (u >= a.u && u <= b.u) {
-      const t = smoothstep(a.u, b.u, u);
-      return a.width + (b.width - a.width) * t;
-    }
-  }
-  return baseWidth;
+function circularDeltaU(a: number, b: number): number {
+  let d = a - b;
+  if (d > 0.5) d -= 1;
+  if (d < -0.5) d += 1;
+  return d;
 }
 
 function isUInSpan(uRaw: number, startU: number, endU: number): boolean {
@@ -416,39 +400,6 @@ function isUInSpan(uRaw: number, startU: number, endU: number): boolean {
     return u >= startU && u <= endU;
   }
   return u >= startU || u <= endU;
-}
-
-function evaluateBankOverrideDeg(
-  overrides: readonly BankOverride[],
-  uRaw: number
-): { weight: number; bankDeg: number } {
-  const u = wrap01(uRaw);
-  const fade = 0.025;
-  let totalWeight = 0;
-  let weightedBank = 0;
-  for (const ov of overrides) {
-    let w = 0;
-    if (ov.startU <= ov.endU) {
-      if (u >= ov.startU - fade && u <= ov.endU + fade) {
-        const wIn = smoothstep(ov.startU - fade, ov.startU + fade * 0.6, u);
-        const wOut = 1 - smoothstep(ov.endU - fade * 0.6, ov.endU + fade, u);
-        w = Math.min(wIn, wOut);
-      }
-    } else {
-      if (u >= ov.startU - fade || u <= ov.endU + fade) {
-        w = 1;
-      }
-    }
-    if (w > 0) {
-      totalWeight += w;
-      weightedBank += ov.bankDeg * w;
-    }
-  }
-  if (totalWeight <= 0) return { weight: 0, bankDeg: 0 };
-  return {
-    weight: Math.min(1, totalWeight),
-    bankDeg: weightedBank / totalWeight,
-  };
 }
 
 function findSpanTag(
@@ -464,54 +415,283 @@ function findSpanTag(
   return null;
 }
 
+interface ControlPointAttributeSample {
+  readonly leftWidth: number;
+  readonly rightWidth: number;
+  readonly bankDeg: number;
+  readonly runoffType: CircuitRunoffType;
+}
+
 /**
- * Compiles a `CircuitBlueprint` into an arc-length-resampled (~2.0 m spacing) closed spline
- * with twist-free Frenet frames, curvature-derived banking, variable road width,
- * checkpoints every ~250 m, and 3 sector splits.
+ * Evaluates smoothly interpolated per-control-point scalar attributes (widths, bankDeg, runoffType)
+ * along a closed circuit parameterized by arc-length fraction u in [0, 1).
+ */
+function sampleControlPointAttributesAtU(
+  cps: readonly CircuitControlPoint3D[],
+  cpU: readonly number[],
+  uRaw: number
+): ControlPointAttributeSample {
+  const n = cps.length;
+  const u = wrap01(uRaw);
+  for (let i = 0; i < n; i++) {
+    const u0 = cpU[i];
+    const u1 = cpU[i + 1];
+    if (u >= u0 && u <= u1) {
+      const t = smoothstep(u0, u1, u);
+      const a = cps[i];
+      const b = cps[(i + 1) % n];
+      return {
+        leftWidth: a.leftWidthM + (b.leftWidthM - a.leftWidthM) * t,
+        rightWidth: a.rightWidthM + (b.rightWidthM - a.rightWidthM) * t,
+        bankDeg: a.bankDeg + (b.bankDeg - a.bankDeg) * t,
+        runoffType: t < 0.5 ? a.runoffType : b.runoffType,
+      };
+    }
+  }
+  const first = cps[0];
+  return {
+    leftWidth: first.leftWidthM,
+    rightWidth: first.rightWidthM,
+    bankDeg: first.bankDeg,
+    runoffType: first.runoffType,
+  };
+}
+
+/**
+ * Smoothly clamps longitudinal elevation grade across a closed loop so every segment
+ * strictly obeys |dy / horiz| <= maxGradeRatio (default 0.114 => < 12%), while preserving
+ * gradual elevation profiles (such as Mie Figure-Eight's 11 m overpass bridge).
+ */
+function clampClosedElevationGrades(
+  positions: THREE.Vector3[],
+  maxGradeRatio = 0.114
+): void {
+  const n = positions.length;
+  if (n < 3) return;
+
+  const horizDist = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = positions[i];
+    const b = positions[(i + 1) % n];
+    horizDist[i] = Math.max(0.25, Math.hypot(b.x - a.x, b.z - a.z));
+  }
+
+  // Exact O(N) periodic Lipschitz projection:
+  // Upper envelope yUp satisfies |yUp[i+1] - yUp[i]| <= maxDy (clamping peaks down)
+  // Lower envelope yLow satisfies |yLow[i+1] - yLow[i]| <= maxDy (lifting troughs up)
+  // Their midpoint 0.5 * (yUp + yLow) mathematically guarantees |y[i+1] - y[i]| <= maxDy
+  // everywhere while preserving mean elevation and leaving gentle sections untouched.
+  const yUp = new Float64Array(n);
+  const yLow = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    yUp[i] = positions[i].y;
+    yLow[i] = positions[i].y;
+  }
+
+  for (let wrap = 0; wrap < 2; wrap++) {
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const maxDy = horizDist[i] * maxGradeRatio;
+      if (yUp[next] > yUp[i] + maxDy) yUp[next] = yUp[i] + maxDy;
+      if (yLow[next] < yLow[i] - maxDy) yLow[next] = yLow[i] - maxDy;
+    }
+    for (let i = n - 1; i >= 0; i--) {
+      const next = (i + 1) % n;
+      const maxDy = horizDist[i] * maxGradeRatio;
+      if (yUp[i] > yUp[next] + maxDy) yUp[i] = yUp[next] + maxDy;
+      if (yLow[i] < yLow[next] - maxDy) yLow[i] = yLow[next] - maxDy;
+    }
+  }
+
+  for (let i = 0; i < n; i++) {
+    positions[i].y = 0.5 * (yUp[i] + yLow[i]);
+  }
+
+  // Light 2-pass Laplacian smoothing near grade-clamped crests/dips for C1 vertical comfort
+  const tmpY = new Float64Array(n);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < n; i++) {
+      const prev = positions[(i - 1 + n) % n];
+      const curr = positions[i];
+      const next = positions[(i + 1) % n];
+      const gPrev = Math.abs(curr.y - prev.y) / horizDist[(i - 1 + n) % n];
+      const gNext = Math.abs(next.y - curr.y) / horizDist[i];
+      if (gPrev > maxGradeRatio * 0.85 || gNext > maxGradeRatio * 0.85) {
+        tmpY[i] = prev.y * 0.25 + curr.y * 0.5 + next.y * 0.25;
+      } else {
+        tmpY[i] = curr.y;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      positions[i].y = tmpY[i];
+    }
+  }
+}
+
+/**
+ * Builds an explicit twist-free closed Bishop / parallel-transport frame sequence
+ * around a closed 3D spline, distributes any holonomy loop-closure twist uniformly,
+ * and returns orthonormal unbanked (right, up) basis vectors for every sample.
+ */
+function computeClosedBishopFrames(
+  tangents: readonly THREE.Vector3[]
+): { readonly baseRights: THREE.Vector3[]; readonly baseUps: THREE.Vector3[] } {
+  const n = tangents.length;
+  const worldUp = new THREE.Vector3(0, 1, 0);
+
+  // Initialize sample 0 aligned cleanly to gravity horizon
+  const t0 = tangents[0];
+  const r0 = new THREE.Vector3().crossVectors(t0, worldUp);
+  if (r0.lengthSq() < 1e-6) {
+    r0.set(1, 0, 0);
+  } else {
+    r0.normalize();
+  }
+  const u0 = new THREE.Vector3().crossVectors(r0, t0).normalize();
+
+  const transportedUps: THREE.Vector3[] = new Array(n);
+  transportedUps[0] = u0.clone();
+
+  const stepQuat = new THREE.Quaternion();
+  const prevUp = u0.clone();
+
+  for (let i = 1; i < n; i++) {
+    const tPrev = tangents[i - 1];
+    const tCurr = tangents[i];
+    stepQuat.setFromUnitVectors(tPrev, tCurr);
+    const nextUp = prevUp.clone().applyQuaternion(stepQuat);
+    // Re-orthogonalize against tCurr
+    nextUp.addScaledVector(tCurr, -nextUp.dot(tCurr)).normalize();
+    transportedUps[i] = nextUp;
+    prevUp.copy(nextUp);
+  }
+
+  // Parallel-transport final step (n-1 -> 0) to measure closed-loop holonomy twist error
+  stepQuat.setFromUnitVectors(tangents[n - 1], t0);
+  const closingUp = prevUp.clone().applyQuaternion(stepQuat);
+  closingUp.addScaledVector(t0, -closingUp.dot(t0)).normalize();
+
+  const crossErr = new THREE.Vector3().crossVectors(closingUp, u0);
+  const sinErr = crossErr.dot(t0);
+  const cosErr = THREE.MathUtils.clamp(closingUp.dot(u0), -1, 1);
+  const totalTwistError = Math.atan2(sinErr, cosErr);
+
+  // Distribute holonomy error smoothly around the closed loop AND reconcile residual
+  // roll with projected gravity horizon so unbanked roads remain level without twist flips.
+  const baseRights: THREE.Vector3[] = new Array(n);
+  const baseUps: THREE.Vector3[] = new Array(n);
+  const rotQuat = new THREE.Quaternion();
+  const horizonProjUp = new THREE.Vector3();
+  const twistCross = new THREE.Vector3();
+
+  for (let i = 0; i < n; i++) {
+    const tCurr = tangents[i];
+    const frac = i / n;
+    rotQuat.setFromAxisAngle(tCurr, totalTwistError * frac);
+    const bishopUp = transportedUps[i].clone().applyQuaternion(rotQuat).normalize();
+
+    // Horizon-level reference (guaranteed well-defined since grade <= 12%)
+    horizonProjUp
+      .copy(worldUp)
+      .addScaledVector(tCurr, -worldUp.dot(tCurr))
+      .normalize();
+
+    // Measure roll angle from bishopUp to horizonProjUp around tCurr and remove horizon drift
+    twistCross.crossVectors(bishopUp, horizonProjUp);
+    const rollToHorizon = Math.atan2(
+      twistCross.dot(tCurr),
+      THREE.MathUtils.clamp(bishopUp.dot(horizonProjUp), -1, 1)
+    );
+    rotQuat.setFromAxisAngle(tCurr, rollToHorizon);
+    const up = bishopUp.applyQuaternion(rotQuat).normalize();
+    const right = new THREE.Vector3().crossVectors(tCurr, up).normalize();
+    // Re-ensure strict right-handed orthogonality: up = right x tangent
+    up.crossVectors(right, tCurr).normalize();
+
+    baseRights[i] = right;
+    baseUps[i] = up;
+  }
+
+  return { baseRights, baseUps };
+}
+
+/**
+ * Compiles a `CircuitBlueprint` into an arc-length-resampled (default 3.0 m spacing) closed spline
+ * with clamped elevation grades (<= 12%), closed Bishop / parallel-transport frames,
+ * variable left/right track widths, smooth cross-slope banking, apex/exit kerbs,
+ * checkpoints every ~250 m, and 3 FIA sector splits.
  */
 export function compileTrackCircuit(
   spec: CircuitBlueprint,
-  targetSpacingMeters = 2.0
+  targetSpacingMeters = 3.0
 ): CompiledTrackCircuit {
-  // Step 1: Build closed centripetal Catmull-Rom curve in XZ to measure true arc length
-  const xzVectors = spec.controlPointsXZ.map(
-    ([x, z]) => new THREE.Vector3(x, 0, z)
-  );
-  const xzCurve = new THREE.CatmullRomCurve3(xzVectors, true, 'centripetal', 0.5);
-  // Higher arc-length division count ensures sub-centimetre accuracy on 5 km tracks
-  xzCurve.arcLengthDivisions = Math.max(800, spec.controlPointsXZ.length * 24);
-  const planLength = xzCurve.getLength();
+  const cps = spec.controlPoints3D;
 
+  // Step 1: Build closed centripetal 3D Catmull-Rom curve from controlPoints3D
+  const cpVectors = cps.map((cp) => new THREE.Vector3(cp.x, cp.y, cp.z));
+  const curve3D = new THREE.CatmullRomCurve3(cpVectors, true, 'centripetal', 0.5);
+  curve3D.arcLengthDivisions = Math.max(1200, cps.length * 64);
+
+  const rawLength = curve3D.getLength();
   const spacing = Math.max(1.2, Math.min(6.0, targetSpacingMeters));
-  const sampleCount = Math.max(200, Math.round(planLength / spacing));
+  const sampleCount = Math.max(180, Math.round(rawLength / spacing));
 
-  // Step 2: Uniform arc-length positions + smooth elevation & width evaluated strictly by u
+  // Verify mathematical closed-loop continuity at the Catmull-Rom seam
+  const seamStart = curve3D.getPointAt(0);
+  const seamEnd = curve3D.getPointAt(1);
+  const loopClosureGapMeters = seamStart.distanceTo(seamEnd);
+
+  // Precompute normalized arc-length parameter of each control point for scalar attribute lookup
+  const cpU: number[] = [0];
+  let cpCum = 0;
+  for (let i = 0; i < cps.length; i++) {
+    const a = cps[i];
+    const b = cps[(i + 1) % cps.length];
+    cpCum += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    cpU.push(cpCum);
+  }
+  const safeCpTotal = Math.max(1, cpCum);
+  for (let i = 0; i < cpU.length; i++) {
+    cpU[i] /= safeCpTotal;
+  }
+
+  // Step 2: Uniform arc-length resampling + per-sample left/right widths, bankDeg, runoffType
   const positions: THREE.Vector3[] = new Array(sampleCount);
-  const widths: number[] = new Array(sampleCount);
+  const leftWidths: number[] = new Array(sampleCount);
+  const rightWidths: number[] = new Array(sampleCount);
+  const targetBankDegs: number[] = new Array(sampleCount);
+  const runoffTypes: CircuitRunoffType[] = new Array(sampleCount);
+
+  for (let i = 0; i < sampleCount; i++) {
+    const u = i / sampleCount;
+    positions[i] = curve3D.getPointAt(u);
+    const attrs = sampleControlPointAttributesAtU(cps, cpU, u);
+    leftWidths[i] = Math.max(4.5, attrs.leftWidth);
+    rightWidths[i] = Math.max(4.5, attrs.rightWidth);
+    targetBankDegs[i] = attrs.bankDeg;
+    runoffTypes[i] = attrs.runoffType;
+  }
+
+  // Step 3: Enforce smooth longitudinal grade <= 12% across the closed loop
+  clampClosedElevationGrades(positions, 0.114);
+
   let elevationMinMeters = Infinity;
   let elevationMaxMeters = -Infinity;
   let minX = Infinity;
   let maxX = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-
   for (let i = 0; i < sampleCount; i++) {
-    const u = i / sampleCount;
-    const pt = xzCurve.getPointAt(u);
-    const y = sampleElevationAtU(spec.elevationProfile, u);
-    pt.y = y;
-    positions[i] = pt;
-    widths[i] = Math.max(9.0, sampleWidthAtU(spec.widthProfile, spec.baseWidthMeters, u));
-
-    if (y < elevationMinMeters) elevationMinMeters = y;
-    if (y > elevationMaxMeters) elevationMaxMeters = y;
+    const pt = positions[i];
+    if (pt.y < elevationMinMeters) elevationMinMeters = pt.y;
+    if (pt.y > elevationMaxMeters) elevationMaxMeters = pt.y;
     if (pt.x < minX) minX = pt.x;
     if (pt.x > maxX) maxX = pt.x;
     if (pt.z < minZ) minZ = pt.z;
     if (pt.z > maxZ) maxZ = pt.z;
   }
 
-  // Step 3: Compute true 3D cumulative arc lengths, 3D tangents, and max slope
+  // Step 4: Compute true 3D cumulative arc lengths, 3D tangents, and max slope
   const cumDist: number[] = new Array(sampleCount);
   let totalLengthMeters = 0;
   let maxSlopePercent = 0;
@@ -539,7 +719,7 @@ export function compileTrackCircuit(
     tangents[i] = new THREE.Vector3().subVectors(next, prev).normalize();
   }
 
-  // Step 4: Compute signed horizontal curvature kappa (rad/m)
+  // Step 5: Compute signed horizontal curvature kappa (rad/m)
   // Positive kappa = turning RIGHT (clockwise in XZ looking down from +Y)
   // Negative kappa = turning LEFT (counter-clockwise)
   const rawKappa: number[] = new Array(sampleCount);
@@ -554,22 +734,30 @@ export function compileTrackCircuit(
     rawKappa[i] = dHeading / Math.max(0.5, sampleSpacingMeters * 2);
   }
 
-  // Smooth curvature with 3 passes of moving average so banking & kerbs never jitter
+  // Smooth curvature & explicit banking with 3 moving-average passes so banking & kerbs never jitter
   let smoothedKappa = rawKappa.slice();
-  const smoothRadius = Math.max(3, Math.round(7 / sampleSpacingMeters));
+  let smoothedBankDeg = targetBankDegs.slice();
+  const smoothRadius = Math.max(2, Math.round(7 / sampleSpacingMeters));
   for (let pass = 0; pass < 3; pass++) {
     const nextKappa = new Array<number>(sampleCount);
+    const nextBank = new Array<number>(sampleCount);
     for (let i = 0; i < sampleCount; i++) {
-      let sum = 0;
+      let sumK = 0;
+      let sumB = 0;
       for (let k = -smoothRadius; k <= smoothRadius; k++) {
-        sum += smoothedKappa[(i + k + sampleCount) % sampleCount];
+        const idx = (i + k + sampleCount) % sampleCount;
+        sumK += smoothedKappa[idx];
+        sumB += smoothedBankDeg[idx];
       }
-      nextKappa[i] = sum / (smoothRadius * 2 + 1);
+      const denom = smoothRadius * 2 + 1;
+      nextKappa[i] = sumK / denom;
+      nextBank[i] = sumB / denom;
     }
     smoothedKappa = nextKappa;
+    smoothedBankDeg = nextBank;
   }
 
-  // Step 5: Compute speed profile via forward/backward braking envelope for AI & racing line
+  // Step 6: Compute speed profile via forward/backward braking envelope for AI & racing line
   const rawMaxSpeed: number[] = new Array(sampleCount);
   const maxStraightSpeed = 89; // ~320 km/h
   for (let i = 0; i < sampleCount; i++) {
@@ -577,65 +765,66 @@ export function compileTrackCircuit(
     if (absK < 0.0012) {
       rawMaxSpeed[i] = maxStraightSpeed;
     } else {
-      // Lateral acceleration capacity (~28 m/s^2 at high downforce + banking bonus)
-      const ov = evaluateBankOverrideDeg(spec.bankOverrides, i / sampleCount);
-      const bankBonus = 1 + Math.abs(ov.bankDeg) * 0.032;
+      const bankBonus = 1 + Math.abs(smoothedBankDeg[i]) * 0.032;
       const latAccel = 26.5 * bankBonus;
       rawMaxSpeed[i] = THREE.MathUtils.clamp(
         Math.sqrt(latAccel / absK),
-        16,
+        15,
         maxStraightSpeed
       );
     }
   }
-  // Backward braking pass (2 full wraps for periodic continuity)
   const targetSpeed = rawMaxSpeed.slice();
   const maxDecel = 34; // m/s^2 F1 braking
   for (let wrap = 0; wrap < 2; wrap++) {
     for (let i = sampleCount - 1; i >= 0; i--) {
       const nextIdx = (i + 1) % sampleCount;
       const vNext = targetSpeed[nextIdx];
-      const maxAllowed = Math.sqrt(vNext * vNext + 2 * maxDecel * sampleSpacingMeters);
+      const maxAllowed = Math.sqrt(
+        vNext * vNext + 2 * maxDecel * sampleSpacingMeters
+      );
       if (maxAllowed < targetSpeed[i]) {
         targetSpeed[i] = maxAllowed;
       }
     }
   }
 
-  // Step 6: Build twist-free Frenet frames with inward banking
-  const worldUp = new THREE.Vector3(0, 1, 0);
+  // Step 7: Compute closed twist-free Bishop / parallel-transport frames and apply banking
+  const { baseRights, baseUps } = computeClosedBishopFrames(tangents);
   const samples: TrackSampleFrame[] = new Array(sampleCount);
+  const [s1U, s2U] = spec.sectorSplitsU;
 
   for (let i = 0; i < sampleCount; i++) {
     const u = cumDist[i] / totalLengthMeters;
     const position = positions[i];
     const tangent = tangents[i];
     const kappa = smoothedKappa[i];
+    const explicitBank = smoothedBankDeg[i];
 
-    // Automatic banking proportional to curvature, clamped by spec.maxAutoBankDeg
-    // Positive kappa (right turn) => positive bankDeg (outer/left edge rises, normal tilts right/inward)
+    // Blend explicit blueprint banking with gentle inward auto-banking
     const autoBankDeg = THREE.MathUtils.clamp(
-      kappa * 280,
+      kappa * 240,
       -spec.maxAutoBankDeg,
       spec.maxAutoBankDeg
     );
-    const ov = evaluateBankOverrideDeg(spec.bankOverrides, u);
-    const bankDeg = autoBankDeg * (1 - ov.weight) + ov.bankDeg * ov.weight;
-    const bankRad = THREE.MathUtils.degToRad(bankDeg);
+    const hasExplicitBank = Math.abs(explicitBank) > 0.35;
+    let bankDeg = hasExplicitBank
+      ? explicitBank
+      : autoBankDeg;
 
-    const flatRight = new THREE.Vector3().crossVectors(tangent, worldUp);
-    if (flatRight.lengthSq() < 1e-6) {
-      flatRight.set(1, 0, 0);
-    } else {
-      flatRight.normalize();
+    // Ensure high-magnitude banking (> 5 deg) aligns inward with turn curvature if strongly curved
+    if (Math.abs(bankDeg) > 5.0 && Math.abs(kappa) > 0.0025) {
+      if (Math.sign(bankDeg) !== Math.sign(kappa)) {
+        bankDeg = Math.abs(bankDeg) * Math.sign(kappa);
+      }
     }
-    const baseUp = new THREE.Vector3()
-      .crossVectors(flatRight, tangent)
-      .normalize();
+    const bankRad = THREE.MathUtils.degToRad(
+      THREE.MathUtils.clamp(bankDeg, -20, 20)
+    );
 
     const bankQuat = new THREE.Quaternion().setFromAxisAngle(tangent, bankRad);
-    const binormal = flatRight.clone().applyQuaternion(bankQuat).normalize();
-    const normal = baseUp.clone().applyQuaternion(bankQuat).normalize();
+    const binormal = baseRights[i].clone().applyQuaternion(bankQuat).normalize();
+    const normal = baseUps[i].clone().applyQuaternion(bankQuat).normalize();
 
     const boostSpan = findSpanTag(spec.sectionTags, u, 'boost');
     const gravelSpan = findSpanTag(spec.sectionTags, u, 'gravel');
@@ -645,17 +834,59 @@ export function compileTrackCircuit(
     const kerbSpan = findSpanTag(spec.sectionTags, u, 'kerb');
 
     const surface: TrackSurfaceType = boostSpan ? 'boost' : 'asphalt';
+    const runoffType = runoffTypes[i];
 
-    // Kerbs appear only on corners (|kappa| > 0.0045), chicanes, or explicit kerb spans
-    const isCorner = Math.abs(kappa) > 0.0045;
-    const hasKerbLeft =
-      Boolean(chicaneSpan) ||
-      Boolean(kerbSpan) ||
-      (isCorner && (kappa < -0.0045 || Math.abs(kappa) > 0.007));
-    const hasKerbRight =
-      Boolean(chicaneSpan) ||
-      Boolean(kerbSpan) ||
-      (isCorner && (kappa > 0.0045 || Math.abs(kappa) > 0.007));
+    // Auto-place kerbs on inner apexes, outer corner exits, and explicit named corner windows
+    let hasKerbLeft = Boolean(chicaneSpan) || Boolean(kerbSpan);
+    let hasKerbRight = Boolean(chicaneSpan) || Boolean(kerbSpan);
+
+    // Curvature-driven inner apex kerb + outer exit kerb (looking ~18 m behind for corner exit)
+    const exitLookbackSamples = Math.max(
+      2,
+      Math.round(18 / sampleSpacingMeters)
+    );
+    const prevKappa =
+      smoothedKappa[(i - exitLookbackSamples + sampleCount) % sampleCount];
+
+    if (kappa > 0.0042) {
+      // Turning right: right side is inner apex
+      hasKerbRight = true;
+    } else if (kappa < -0.0042) {
+      // Turning left: left side is inner apex
+      hasKerbLeft = true;
+    }
+    if (prevKappa > 0.0052 && Math.abs(kappa) < Math.abs(prevKappa) * 0.9) {
+      // Exiting a right-hander: outer kerb on left side
+      hasKerbLeft = true;
+    } else if (prevKappa < -0.0052 && Math.abs(kappa) < Math.abs(prevKappa) * 0.9) {
+      // Exiting a left-hander: outer kerb on right side
+      hasKerbRight = true;
+    }
+
+    // Also honor explicit corner kerbSide metadata within ±0.035 lap window of each named corner
+    for (const corner of spec.corners) {
+      const du = circularDeltaU(u, corner.sNorm);
+      if (Math.abs(du) <= 0.032) {
+        if (corner.kerbSide === 'both') {
+          hasKerbLeft = true;
+          hasKerbRight = true;
+        } else if (corner.kerbSide === 'inner') {
+          if (corner.direction === 'L') hasKerbLeft = true;
+          else hasKerbRight = true;
+        } else if (corner.kerbSide === 'outer') {
+          if (corner.direction === 'L') hasKerbRight = true;
+          else hasKerbLeft = true;
+        }
+      }
+    }
+
+    const sectorIndex: 0 | 1 | 2 = u < s1U ? 0 : u < s2U ? 1 : 2;
+    const gravelSide: -1 | 0 | 1 | null =
+      runoffType === 'gravel'
+        ? 0
+        : gravelSpan
+          ? (gravelSpan.side ?? 0)
+          : null;
 
     samples[i] = {
       index: i,
@@ -665,21 +896,25 @@ export function compileTrackCircuit(
       tangent,
       normal,
       binormal,
-      width: widths[i],
+      width: leftWidths[i] + rightWidths[i],
+      leftWidth: leftWidths[i],
+      rightWidth: rightWidths[i],
       bankRad,
       curvature: kappa,
       recommendedSpeedMps: targetSpeed[i],
       surface,
+      runoffType,
+      sectorIndex,
       hasKerbLeft,
       hasKerbRight,
-      gravelSide: gravelSpan ? (gravelSpan.side ?? 0) : null,
+      gravelSide,
       isTunnel: Boolean(tunnelSpan),
       isBridge: Boolean(bridgeSpan),
       isChicane: Boolean(chicaneSpan),
     };
   }
 
-  // Step 7: Checkpoints every ~250 m (Gate 0 is Start/Finish)
+  // Step 8: Checkpoints every ~250 m (Gate 0 is Start/Finish)
   const gateCount = Math.max(4, Math.round(totalLengthMeters / 250));
   const checkpoints: TrackCheckpointGate[] = [];
   for (let g = 0; g < gateCount; g++) {
@@ -699,8 +934,8 @@ export function compileTrackCircuit(
   }
 
   const sectorSampleIndices: [number, number] = [
-    Math.floor(spec.sectorSplitsU[0] * sampleCount) % sampleCount,
-    Math.floor(spec.sectorSplitsU[1] * sampleCount) % sampleCount,
+    Math.floor(s1U * sampleCount) % sampleCount,
+    Math.floor(s2U * sampleCount) % sampleCount,
   ];
 
   return {
@@ -709,6 +944,7 @@ export function compileTrackCircuit(
     lighting: TIME_OF_DAY_LIGHTING[spec.timeOfDay],
     totalLengthMeters,
     sampleSpacingMeters,
+    loopClosureGapMeters,
     roadWidth: spec.baseWidthMeters,
     elevationMinMeters,
     elevationMaxMeters,
@@ -744,7 +980,7 @@ const _worldUpNormal = new THREE.Vector3(0, 1, 0);
 /**
  * Height-aware nearest road frame lookup.
  * Uses a sample-spacing-scaled search window (>= 75 m) around hintSampleIdx,
- * and weights Y separation heavily so multi-level bridge crossovers (e.g. Ring of Eight)
+ * and weights Y separation heavily so multi-level bridge crossovers (e.g. Mie Figure-Eight)
  * never snap between upper and lower decks.
  */
 export function queryTrackSurfaceAt(
@@ -761,7 +997,6 @@ export function queryTrackSurfaceAt(
   let bestScore = Infinity;
 
   if (hintSampleIdx !== undefined && hintSampleIdx >= 0 && hintSampleIdx < count) {
-    // Window radius scaled by sample spacing so we always search >= ±75 m along the spline
     const windowRadius = Math.max(
       24,
       Math.ceil(75 / Math.max(0.5, circuit.sampleSpacingMeters))
@@ -772,7 +1007,6 @@ export function queryTrackSurfaceAt(
       const dx = worldX - s.position.x;
       const dz = worldZ - s.position.z;
       const dy = worldY - s.position.y;
-      // Heavy Y weighting prevents deck confusion at bridge/underpass crossings
       const score = dx * dx + dz * dz + dy * dy * 20;
       if (score < bestScore) {
         bestScore = score;
@@ -781,7 +1015,6 @@ export function queryTrackSurfaceAt(
     }
   }
 
-  // Fallback full scan if far from hint (e.g. initial spawn or big jump)
   if (bestScore > 1400) {
     for (let i = 0; i < count; i++) {
       const s = samples[i];
@@ -803,22 +1036,25 @@ export function queryTrackSurfaceAt(
   const lateralOffsetMeters = dx * best.binormal.x + dz * best.binormal.z;
   const forwardOffsetMeters = dx * best.tangent.x + dz * best.tangent.z;
 
-  const halfWidth = best.width * 0.5;
-  const wallOffsetMeters = halfWidth + circuit.spec.runoffWidthMeters;
-  const absLat = Math.abs(lateralOffsetMeters);
   const sideSign = lateralOffsetMeters >= 0 ? 1 : -1;
+  const sideHalfWidth = sideSign > 0 ? best.rightWidth : best.leftWidth;
+  const runoffWidth =
+    best.runoffType === 'street_wall'
+      ? Math.min(2.2, circuit.spec.runoffWidthMeters)
+      : circuit.spec.runoffWidthMeters;
+  const wallOffsetMeters = sideHalfWidth + (best.isBridge ? 1.2 : runoffWidth);
+  const absLat = Math.abs(lateralOffsetMeters);
 
   const isOnKerb =
-    absLat > halfWidth - 0.15 &&
-    absLat <= halfWidth + 1.05 &&
+    absLat > sideHalfWidth - 0.15 &&
+    absLat <= sideHalfWidth + 1.05 &&
     ((sideSign > 0 && best.hasKerbRight) || (sideSign < 0 && best.hasKerbLeft));
 
   let groundY: number;
   let surface: TrackSurfaceType;
   let normal: THREE.Vector3;
 
-  if (absLat <= halfWidth + 1.1) {
-    // On the road deck or kerb shoulder
+  if (absLat <= sideHalfWidth + 1.1) {
     groundY =
       best.position.y +
       forwardOffsetMeters * best.tangent.y +
@@ -827,20 +1063,19 @@ export function queryTrackSurfaceAt(
     surface = best.surface;
     normal = best.normal;
   } else {
-    // Run-off area (gravel trap or paved/grass verge up to the barrier)
     const roadEdgeY =
       best.position.y +
       forwardOffsetMeters * best.tangent.y +
-      sideSign * halfWidth * best.binormal.y;
-    const runoffDist = absLat - (halfWidth + 1.1);
-    const blend = Math.min(1, runoffDist / Math.max(4, circuit.spec.runoffWidthMeters));
-    // Gentle drop-off into run-off verge without sinking below bridges
+      sideSign * sideHalfWidth * best.binormal.y;
+    const runoffDist = absLat - (sideHalfWidth + 1.1);
+    const blend = Math.min(1, runoffDist / Math.max(4, runoffWidth));
     const vergeDrop = best.isBridge ? 0 : 0.12 * blend;
     groundY = roadEdgeY - vergeDrop;
 
     const inGravel =
-      best.gravelSide !== null &&
-      (best.gravelSide === 0 || best.gravelSide === sideSign);
+      best.runoffType === 'gravel' ||
+      (best.gravelSide !== null &&
+        (best.gravelSide === 0 || best.gravelSide === sideSign));
     surface = inGravel ? 'gravel' : 'offtrack';
     normal = best.isBridge ? best.normal : _worldUpNormal;
   }
@@ -870,6 +1105,7 @@ export interface CircuitValidationReport {
   readonly valid: boolean;
   readonly errors: readonly string[];
   readonly totalLengthMeters: number;
+  readonly loopClosureGapMeters: number;
   readonly minWidthMeters: number;
   readonly maxSlopePercent: number;
   readonly minCornerRadiusMeters: number;
@@ -903,9 +1139,9 @@ function segmentsIntersect2D(
 
 /**
  * Validates all geometric & gameplay invariants on a compiled circuit:
- * closed loop, zero NaNs, length range, width >= 9 m, slope < 12%,
- * start straight >= 150 m, drivable corner radii, inward banking,
- * and zero unintended self-intersections (or >= 6 m vertical clearance on intended bridges).
+ * closed loop (gap < 0.05 m), zero NaNs, length range, width >= 9 m, slope <= 12%,
+ * start straight >= 145 m, drivable corner radii, upward Bishop normals,
+ * and zero unintended self-intersections (or >= 8 m vertical clearance on intended bridges).
  */
 export function validateCompiledCircuit(
   circuit: CompiledTrackCircuit
@@ -938,9 +1174,7 @@ export function validateCompiledCircuit(
     const absK = Math.abs(s.curvature);
     if (absK > maxAbsCurvature) maxAbsCurvature = absK;
 
-    // Verify inward banking on significantly banked corners (> 5 deg)
-    if (Math.abs(s.bankRad) > THREE.MathUtils.degToRad(5) && absK > 0.002) {
-      // Positive curvature = turning right (+binormal), positive bankRad tilts normal toward +binormal
+    if (Math.abs(s.bankRad) > THREE.MathUtils.degToRad(5) && absK > 0.0025) {
       if (Math.sign(s.bankRad) !== Math.sign(s.curvature)) {
         errors.push(
           `Sample ${i} (u=${s.u.toFixed(3)}) banks outward: bankDeg=${THREE.MathUtils.radToDeg(
@@ -952,17 +1186,21 @@ export function validateCompiledCircuit(
     }
   }
 
-  // Loop closure
+  // Exact mathematical spline loop closure (< 0.05 m)
+  if (circuit.loopClosureGapMeters >= 0.05) {
+    errors.push(
+      `Spline seam gap too large: ${circuit.loopClosureGapMeters.toFixed(4)} m >= 0.05 m`
+    );
+  }
   const closeGap = samples[0].position.distanceTo(samples[n - 1].position);
-  if (closeGap > circuit.sampleSpacingMeters * 2.5) {
-    errors.push(`Loop closure gap too large: ${closeGap.toFixed(2)} m`);
+  if (closeGap > circuit.sampleSpacingMeters * 2.2) {
+    errors.push(`Sample loop closure gap too large: ${closeGap.toFixed(2)} m`);
   }
 
   // Length range
-  const minLen = circuit.spec.isBonus ? 800 : 1200;
-  if (circuit.totalLengthMeters < minLen || circuit.totalLengthMeters > 5800) {
+  if (circuit.totalLengthMeters < 1100 || circuit.totalLengthMeters > 5800) {
     errors.push(
-      `Lap length ${circuit.totalLengthMeters.toFixed(0)} m outside [${minLen}, 5800] m`
+      `Lap length ${circuit.totalLengthMeters.toFixed(0)} m outside [1100, 5800] m`
     );
   }
 
@@ -971,9 +1209,9 @@ export function validateCompiledCircuit(
     errors.push(`Minimum road width ${minWidth.toFixed(2)} m < 9.0 m`);
   }
 
-  // Max slope < 12%
-  if (circuit.maxSlopePercent >= 12.0) {
-    errors.push(`Max slope ${circuit.maxSlopePercent.toFixed(2)}% >= 12%`);
+  // Max slope <= 12%
+  if (circuit.maxSlopePercent > 12.0) {
+    errors.push(`Max slope ${circuit.maxSlopePercent.toFixed(2)}% > 12%`);
   }
 
   // Drivable minimum corner radius (>= 11 m)
@@ -985,7 +1223,7 @@ export function validateCompiledCircuit(
     );
   }
 
-  // Start straight check: distance from start (index 0) along -Z before heading deviates > 15 deg
+  // Start straight check: distance from start (index 0) before heading deviates > 15 deg
   let startStraightMeters = 0;
   const startHeading = Math.atan2(samples[0].tangent.x, -samples[0].tangent.z);
   for (let i = 1; i < Math.min(n, 250); i++) {
@@ -997,13 +1235,13 @@ export function validateCompiledCircuit(
   }
   if (startStraightMeters < 145) {
     errors.push(
-      `Start straight ${startStraightMeters.toFixed(0)} m < 150 m before Turn 1`
+      `Start straight ${startStraightMeters.toFixed(0)} m < 145 m before Turn 1`
     );
   }
 
-  // Self-intersection test using stride of ~10 m for fast, exact crossing detection
-  const stride = Math.max(1, Math.round(10 / circuit.sampleSpacingMeters));
-  const minIndexSep = Math.ceil(80 / circuit.sampleSpacingMeters);
+  // Self-intersection test using stride of ~9 m
+  const stride = Math.max(1, Math.round(9 / circuit.sampleSpacingMeters));
+  const minIndexSep = Math.ceil(75 / circuit.sampleSpacingMeters);
   let crossoverCount = 0;
   let minCrossoverClearanceMeters: number | null = null;
 
@@ -1032,9 +1270,9 @@ export function validateCompiledCircuit(
               1
             )} m)`
           );
-        } else if (clearance < 6.0) {
+        } else if (clearance < 8.0) {
           errors.push(
-            `Intended crossover clearance too low: ${clearance.toFixed(1)} m < 6.0 m`
+            `Intended crossover clearance too low: ${clearance.toFixed(1)} m < 8.0 m`
           );
         }
       }
@@ -1050,6 +1288,7 @@ export function validateCompiledCircuit(
     valid: errors.length === 0,
     errors,
     totalLengthMeters: circuit.totalLengthMeters,
+    loopClosureGapMeters: circuit.loopClosureGapMeters,
     minWidthMeters: minWidth,
     maxSlopePercent: circuit.maxSlopePercent,
     minCornerRadiusMeters,

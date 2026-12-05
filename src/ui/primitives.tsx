@@ -547,15 +547,25 @@ export class GameErrorBoundary extends React.Component<
               {this.state.errorMessage}
             </p>
           </div>
-          <Button
-            variant="filled"
-            onClick={() => {
-              this.setState({ hasError: false, errorMessage: '' });
-              this.props.onExitToHub();
-            }}
-          >
-            Return to Studio Hub
-          </Button>
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="filled"
+              onClick={() => {
+                this.setState({ hasError: false, errorMessage: '' });
+              }}
+            >
+              Retry
+            </Button>
+            <Button
+              variant="tinted"
+              onClick={() => {
+                this.setState({ hasError: false, errorMessage: '' });
+                this.props.onExitToHub();
+              }}
+            >
+              Return to Studio Hub
+            </Button>
+          </div>
         </div>
       );
     }

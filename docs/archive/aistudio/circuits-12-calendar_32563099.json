@@ -1,0 +1,2215 @@
+{
+  "schemaVersion": 1,
+  "notes": "12 trademark-safe F1-inspired circuits with closed Catmull-Rom control points [x_m, y_m, z_m, width_m, bank_deg, runoff_type]. Use directly or overwrite control points via scripts/import-f1-geojson.mjs after running scripts/fetch-datasets.mjs.",
+  "circuits": [
+    {
+      "id": "ardennes_pines",
+      "name": "Ardennes Pines",
+      "inspiredBy": "Circuit de Spa-Francorchamps (Belgium)",
+      "bacingerId": "be-1925",
+      "tumftmName": "Spa",
+      "biome": "ALPINE_STUDIO",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 72.5,
+      "medalTimesSec": {
+        "author": 72.5,
+        "gold": 76.1,
+        "silver": 83.4,
+        "bronze": 97.9
+      },
+      "defaultWidthM": 15.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Source Hairpin",
+          "sNorm": 0.08,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Pine Crest Sweep",
+          "sNorm": 0.19,
+          "direction": "L",
+          "targetGear": 6,
+          "kerbSide": "both"
+        },
+        {
+          "index": 3,
+          "name": "Forest Chicane",
+          "sNorm": 0.38,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Double Apex Valley",
+          "sNorm": 0.61,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 5,
+          "name": "Final Bus Stop",
+          "sNorm": 0.91,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          240,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          305,
+          -2,
+          32,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          250,
+          -6,
+          85,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          170,
+          -10,
+          140,
+          14,
+          2,
+          "tarmac_runoff"
+        ],
+        [
+          115,
+          8,
+          220,
+          14,
+          4,
+          "tarmac_runoff"
+        ],
+        [
+          95,
+          22,
+          360,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          70,
+          24,
+          560,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          10,
+          22,
+          620,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          -55,
+          18,
+          575,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          -145,
+          10,
+          520,
+          14,
+          -2,
+          "gravel"
+        ],
+        [
+          -230,
+          2,
+          430,
+          15,
+          -3,
+          "gravel"
+        ],
+        [
+          -260,
+          -4,
+          300,
+          15,
+          -2,
+          "grass"
+        ],
+        [
+          -190,
+          -8,
+          195,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          -235,
+          -6,
+          110,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -155,
+          -2,
+          35,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -80,
+          0,
+          5,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1949,
+      "elevationDeltaM": 34
+    },
+    {
+      "id": "lombardy_temple",
+      "name": "Lombardy Temple",
+      "inspiredBy": "Autodromo Nazionale Monza (Italy)",
+      "bacingerId": "it-1922",
+      "tumftmName": "Monza",
+      "biome": "ALPINE_STUDIO",
+      "difficulty": "easy",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 58.0,
+      "medalTimesSec": {
+        "author": 58.0,
+        "gold": 60.9,
+        "silver": 66.7,
+        "bronze": 78.3
+      },
+      "defaultWidthM": 16.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Park Chicane",
+          "sNorm": 0.14,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Grand Curve",
+          "sNorm": 0.28,
+          "direction": "R",
+          "targetGear": 6,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Twin Lesmos",
+          "sNorm": 0.49,
+          "direction": "R",
+          "targetGear": 4,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Woodland S",
+          "sNorm": 0.68,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Final Parabolic",
+          "sNorm": 0.87,
+          "direction": "R",
+          "targetGear": 4,
+          "kerbSide": "outer"
+        }
+      ],
+      "sectors": [
+        0.34,
+        0.68,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          380,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          435,
+          0,
+          25,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          420,
+          0,
+          70,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          470,
+          1,
+          140,
+          15,
+          2,
+          "gravel"
+        ],
+        [
+          455,
+          2,
+          265,
+          15,
+          2,
+          "gravel"
+        ],
+        [
+          365,
+          3,
+          345,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          230,
+          3,
+          355,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          130,
+          2,
+          310,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          40,
+          1,
+          340,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          -140,
+          1,
+          315,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          -320,
+          0,
+          265,
+          16,
+          0,
+          "gravel"
+        ],
+        [
+          -385,
+          0,
+          165,
+          16,
+          3,
+          "gravel"
+        ],
+        [
+          -330,
+          0,
+          50,
+          16,
+          2,
+          "tarmac_runoff"
+        ],
+        [
+          -190,
+          0,
+          5,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 2113,
+      "elevationDeltaM": 3
+    },
+    {
+      "id": "styrian_ring",
+      "name": "Styrian Ring",
+      "inspiredBy": "Red Bull Ring (Austria)",
+      "bacingerId": "at-1969",
+      "tumftmName": "Spielberg",
+      "biome": "ALPINE_STUDIO",
+      "difficulty": "easy",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 54.0,
+      "medalTimesSec": {
+        "author": 54.0,
+        "gold": 56.7,
+        "silver": 62.1,
+        "bronze": 72.9
+      },
+      "defaultWidthM": 15.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Alpine Climb",
+          "sNorm": 0.14,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Summit Hairpin",
+          "sNorm": 0.36,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 3,
+          "name": "Meadow Drop",
+          "sNorm": 0.52,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "outer"
+        },
+        {
+          "index": 4,
+          "name": "Valley Double Left",
+          "sNorm": 0.72,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Pit Sweep",
+          "sNorm": 0.9,
+          "direction": "R",
+          "targetGear": 4,
+          "kerbSide": "outer"
+        }
+      ],
+      "sectors": [
+        0.35,
+        0.68,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          260,
+          8,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          315,
+          14,
+          55,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          270,
+          24,
+          210,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          230,
+          32,
+          345,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          155,
+          30,
+          360,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          40,
+          20,
+          260,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          -95,
+          10,
+          245,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          -170,
+          6,
+          175,
+          15,
+          -2,
+          "grass"
+        ],
+        [
+          -230,
+          2,
+          100,
+          15,
+          -2,
+          "gravel"
+        ],
+        [
+          -175,
+          0,
+          25,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -85,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1477,
+      "elevationDeltaM": 32
+    },
+    {
+      "id": "albert_lakeside",
+      "name": "Albert Lakeside",
+      "inspiredBy": "Albert Park Circuit (Melbourne, Australia)",
+      "bacingerId": "au-1953",
+      "tumftmName": "Melbourne",
+      "biome": "ALPINE_STUDIO",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 63.5,
+      "medalTimesSec": {
+        "author": 63.5,
+        "gold": 66.7,
+        "silver": 73.0,
+        "bronze": 85.7
+      },
+      "defaultWidthM": 14.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Park Entry Chicane",
+          "sNorm": 0.12,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Lakeside Hairpin",
+          "sNorm": 0.28,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Waterfront Sweeper",
+          "sNorm": 0.48,
+          "direction": "L",
+          "targetGear": 6,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Fast S-Chicane",
+          "sNorm": 0.67,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Stadium Complex",
+          "sNorm": 0.87,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.66,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          250,
+          0,
+          0,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          305,
+          0,
+          38,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          285,
+          0,
+          95,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          360,
+          0,
+          210,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          310,
+          0,
+          275,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          185,
+          1,
+          250,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          65,
+          1,
+          315,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          -115,
+          0,
+          325,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          -245,
+          0,
+          260,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          -275,
+          0,
+          165,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -215,
+          0,
+          105,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -230,
+          0,
+          35,
+          14,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -125,
+          0,
+          0,
+          15,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1678,
+      "elevationDeltaM": 1
+    },
+    {
+      "id": "riviera_harbor",
+      "name": "Riviera Harbor",
+      "inspiredBy": "Circuit de Monaco (Monte Carlo)",
+      "bacingerId": "mc-1929",
+      "tumftmName": null,
+      "biome": "DESERT_PAVILION",
+      "difficulty": "hard",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 66.0,
+      "medalTimesSec": {
+        "author": 66.0,
+        "gold": 69.3,
+        "silver": 75.9,
+        "bronze": 89.1
+      },
+      "defaultWidthM": 12.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Chapel Right",
+          "sNorm": 0.1,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 2,
+          "name": "Palace Square",
+          "sNorm": 0.27,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 3,
+          "name": "Grand Hotel Hairpin",
+          "sNorm": 0.41,
+          "direction": "L",
+          "targetGear": 1,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 4,
+          "name": "Coastal Tunnel Exit",
+          "sNorm": 0.62,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Marina Pool Chicane",
+          "sNorm": 0.82,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        }
+      ],
+      "sectors": [
+        0.34,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          13,
+          0,
+          "street_wall"
+        ],
+        [
+          180,
+          2,
+          0,
+          13,
+          0,
+          "street_wall"
+        ],
+        [
+          215,
+          6,
+          40,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          245,
+          18,
+          150,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          205,
+          22,
+          235,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          140,
+          18,
+          265,
+          12,
+          0,
+          "street_wall"
+        ],
+        [
+          105,
+          12,
+          215,
+          12,
+          0,
+          "street_wall"
+        ],
+        [
+          155,
+          8,
+          175,
+          12,
+          0,
+          "street_wall"
+        ],
+        [
+          125,
+          4,
+          125,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          35,
+          2,
+          145,
+          13,
+          0,
+          "street_wall"
+        ],
+        [
+          -115,
+          1,
+          165,
+          13,
+          0,
+          "street_wall"
+        ],
+        [
+          -215,
+          0,
+          125,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -220,
+          0,
+          55,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -150,
+          0,
+          30,
+          12.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -90,
+          0,
+          5,
+          13,
+          0,
+          "street_wall"
+        ]
+      ],
+      "approxLengthM": 1349,
+      "elevationDeltaM": 22
+    },
+    {
+      "id": "sakhir_dunes",
+      "name": "Sakhir Dunes",
+      "inspiredBy": "Bahrain International Circuit (Sakhir)",
+      "bacingerId": "bh-2002",
+      "tumftmName": "Sakhir",
+      "biome": "DESERT_PAVILION",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 67.0,
+      "medalTimesSec": {
+        "author": 67.0,
+        "gold": 70.4,
+        "silver": 77.1,
+        "bronze": 90.5
+      },
+      "defaultWidthM": 15.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Oasis Hairpin",
+          "sNorm": 0.14,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Dune Right",
+          "sNorm": 0.3,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "outer"
+        },
+        {
+          "index": 3,
+          "name": "Desert S-Curves",
+          "sNorm": 0.48,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Off-Camber Left",
+          "sNorm": 0.62,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Final Right",
+          "sNorm": 0.89,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "outer"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          320,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          355,
+          2,
+          42,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          275,
+          4,
+          85,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          315,
+          6,
+          215,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          245,
+          7,
+          290,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          140,
+          5,
+          250,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          70,
+          4,
+          305,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -35,
+          3,
+          285,
+          14.5,
+          -2,
+          "tarmac_runoff"
+        ],
+        [
+          -135,
+          2,
+          345,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -265,
+          1,
+          270,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          -295,
+          0,
+          145,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -200,
+          0,
+          45,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -100,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1755,
+      "elevationDeltaM": 7
+    },
+    {
+      "id": "austin_mesa",
+      "name": "Austin Mesa",
+      "inspiredBy": "Circuit of the Americas (Austin, USA)",
+      "bacingerId": "us-2012",
+      "tumftmName": "Austin",
+      "biome": "DESERT_PAVILION",
+      "difficulty": "hard",
+      "laps": 3,
+      "direction": "CCW",
+      "targetAuthorTimeSec": 70.0,
+      "medalTimesSec": {
+        "author": 70.0,
+        "gold": 73.5,
+        "silver": 80.5,
+        "bronze": 94.5
+      },
+      "defaultWidthM": 15.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Mesa Summit Left",
+          "sNorm": 0.11,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Canyon Esses",
+          "sNorm": 0.27,
+          "direction": "R",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 3,
+          "name": "Far Hairpin",
+          "sNorm": 0.47,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 4,
+          "name": "Back Straight Braking",
+          "sNorm": 0.69,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Triple Apex Stadium",
+          "sNorm": 0.83,
+          "direction": "R",
+          "targetGear": 4,
+          "kerbSide": "inner"
+        }
+      ],
+      "sectors": [
+        0.34,
+        0.69,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          230,
+          18,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          255,
+          22,
+          -55,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          170,
+          14,
+          -100,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          195,
+          10,
+          -195,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          125,
+          6,
+          -265,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          155,
+          4,
+          -365,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          65,
+          2,
+          -430,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -85,
+          2,
+          -395,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -305,
+          1,
+          -295,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -335,
+          1,
+          -185,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -230,
+          0,
+          -145,
+          15,
+          2,
+          "tarmac_runoff"
+        ],
+        [
+          -245,
+          0,
+          -65,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -145,
+          0,
+          -10,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1764,
+      "elevationDeltaM": 22
+    },
+    {
+      "id": "northampton_airfield",
+      "name": "Northampton Airfield",
+      "inspiredBy": "Silverstone Circuit (UK)",
+      "bacingerId": "gb-1948",
+      "tumftmName": "Silverstone",
+      "biome": "NORDIC_GLACIER",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 68.5,
+      "medalTimesSec": {
+        "author": 68.5,
+        "gold": 71.9,
+        "silver": 78.8,
+        "bronze": 92.5
+      },
+      "defaultWidthM": 16.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Abbey Fast Right",
+          "sNorm": 0.1,
+          "direction": "R",
+          "targetGear": 6,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Loop Complex",
+          "sNorm": 0.24,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Hangar Sweeper",
+          "sNorm": 0.45,
+          "direction": "R",
+          "targetGear": 6,
+          "kerbSide": "outer"
+        },
+        {
+          "index": 4,
+          "name": "Airfield Esses",
+          "sNorm": 0.63,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Club Chicane",
+          "sNorm": 0.9,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          240,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          335,
+          0,
+          55,
+          16,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          315,
+          1,
+          145,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          245,
+          1,
+          160,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          285,
+          2,
+          265,
+          16,
+          0,
+          "grass"
+        ],
+        [
+          210,
+          2,
+          385,
+          16,
+          0,
+          "gravel"
+        ],
+        [
+          60,
+          2,
+          410,
+          16,
+          0,
+          "grass"
+        ],
+        [
+          -55,
+          1,
+          355,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -140,
+          1,
+          395,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -265,
+          1,
+          330,
+          16,
+          0,
+          "gravel"
+        ],
+        [
+          -335,
+          0,
+          200,
+          16,
+          0,
+          "gravel"
+        ],
+        [
+          -265,
+          0,
+          80,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -165,
+          0,
+          30,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -85,
+          0,
+          0,
+          16,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1851,
+      "elevationDeltaM": 2
+    },
+    {
+      "id": "north_sea_bowl",
+      "name": "North Sea Bowl",
+      "inspiredBy": "Circuit Zandvoort (Netherlands)",
+      "bacingerId": "nl-1948",
+      "tumftmName": "Zandvoort",
+      "biome": "NORDIC_GLACIER",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CW",
+      "targetAuthorTimeSec": 59.5,
+      "medalTimesSec": {
+        "author": 59.5,
+        "gold": 62.5,
+        "silver": 68.4,
+        "bronze": 80.3
+      },
+      "defaultWidthM": 14.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Dune Hairpin",
+          "sNorm": 0.13,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Banked Bowl",
+          "sNorm": 0.28,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Coastal Ridge",
+          "sNorm": 0.52,
+          "direction": "R",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Chicane Dip",
+          "sNorm": 0.74,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Final 18-Deg Bank",
+          "sNorm": 0.9,
+          "direction": "R",
+          "targetGear": 6,
+          "kerbSide": "outer"
+        }
+      ],
+      "sectors": [
+        0.34,
+        0.68,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          250,
+          0,
+          0,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          305,
+          1,
+          55,
+          14,
+          6,
+          "gravel"
+        ],
+        [
+          235,
+          3,
+          120,
+          14,
+          -14,
+          "gravel"
+        ],
+        [
+          255,
+          9,
+          230,
+          14,
+          0,
+          "grass"
+        ],
+        [
+          175,
+          12,
+          325,
+          14,
+          4,
+          "gravel"
+        ],
+        [
+          45,
+          10,
+          345,
+          14,
+          2,
+          "grass"
+        ],
+        [
+          -90,
+          6,
+          295,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          -185,
+          3,
+          240,
+          14,
+          0,
+          "gravel"
+        ],
+        [
+          -245,
+          1,
+          145,
+          14.5,
+          8,
+          "gravel"
+        ],
+        [
+          -215,
+          0,
+          45,
+          15,
+          16,
+          "tarmac_runoff"
+        ],
+        [
+          -110,
+          0,
+          0,
+          15,
+          6,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1486,
+      "elevationDeltaM": 12
+    },
+    {
+      "id": "mie_figure_eight",
+      "name": "Mie Figure-Eight",
+      "inspiredBy": "Suzuka International Racing Course (Japan)",
+      "bacingerId": "jp-1962",
+      "tumftmName": "Suzuka",
+      "biome": "NORDIC_GLACIER",
+      "difficulty": "hard",
+      "laps": 3,
+      "direction": "CW",
+      "hasBridgeCrossover": true,
+      "targetAuthorTimeSec": 71.0,
+      "medalTimesSec": {
+        "author": 71.0,
+        "gold": 74.6,
+        "silver": 81.7,
+        "bronze": 95.9
+      },
+      "defaultWidthM": 14.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Fast Entry Right",
+          "sNorm": 0.09,
+          "direction": "R",
+          "targetGear": 5,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Rhythmic Esses",
+          "sNorm": 0.24,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "both"
+        },
+        {
+          "index": 3,
+          "name": "Underpass Dip",
+          "sNorm": 0.43,
+          "direction": "R",
+          "targetGear": 3,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 4,
+          "name": "West Spoon Curve",
+          "sNorm": 0.65,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Overpass 130R & Chicane",
+          "sNorm": 0.86,
+          "direction": "L",
+          "targetGear": 6,
+          "kerbSide": "both"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          10,
+          0,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          240,
+          8,
+          0,
+          15.5,
+          0,
+          "gravel"
+        ],
+        [
+          315,
+          6,
+          65,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          260,
+          5,
+          140,
+          14.5,
+          0,
+          "grass"
+        ],
+        [
+          295,
+          5,
+          220,
+          14.5,
+          0,
+          "grass"
+        ],
+        [
+          225,
+          4,
+          285,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          110,
+          1,
+          255,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          0,
+          0,
+          180,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -115,
+          0,
+          115,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          -255,
+          2,
+          85,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          -335,
+          4,
+          155,
+          14.5,
+          0,
+          "gravel"
+        ],
+        [
+          -295,
+          6,
+          265,
+          14.5,
+          0,
+          "grass"
+        ],
+        [
+          -170,
+          9,
+          275,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          -35,
+          11,
+          195,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          45,
+          11,
+          95,
+          15,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -75,
+          10,
+          25,
+          15,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1994,
+      "elevationDeltaM": 11
+    },
+    {
+      "id": "marina_nocturne",
+      "name": "Marina Nocturne",
+      "inspiredBy": "Marina Bay Street Circuit (Singapore)",
+      "bacingerId": "sg-2008",
+      "tumftmName": null,
+      "biome": "TWILIGHT_ARCHITECTURE",
+      "difficulty": "hard",
+      "laps": 3,
+      "direction": "CCW",
+      "targetAuthorTimeSec": 69.0,
+      "medalTimesSec": {
+        "author": 69.0,
+        "gold": 72.5,
+        "silver": 79.4,
+        "bronze": 93.2
+      },
+      "defaultWidthM": 13.5,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Harbor Chicane",
+          "sNorm": 0.11,
+          "direction": "L",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Boulevard 90",
+          "sNorm": 0.3,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Memorial Hairpin",
+          "sNorm": 0.49,
+          "direction": "L",
+          "targetGear": 2,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 4,
+          "name": "Esplanade Bridge",
+          "sNorm": 0.69,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Bayfront Sweep",
+          "sNorm": 0.88,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "outer"
+        }
+      ],
+      "sectors": [
+        0.33,
+        0.67,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          0,
+          0,
+          14,
+          0,
+          "street_wall"
+        ],
+        [
+          235,
+          0,
+          0,
+          14,
+          0,
+          "street_wall"
+        ],
+        [
+          270,
+          0,
+          -45,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          240,
+          0,
+          -95,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          305,
+          0,
+          -210,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          230,
+          0,
+          -295,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          95,
+          0,
+          -275,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          30,
+          0,
+          -335,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -115,
+          1,
+          -315,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -245,
+          2,
+          -235,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -275,
+          1,
+          -135,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -205,
+          0,
+          -95,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -215,
+          0,
+          -25,
+          13.5,
+          0,
+          "street_wall"
+        ],
+        [
+          -115,
+          0,
+          0,
+          14,
+          0,
+          "street_wall"
+        ]
+      ],
+      "approxLengthM": 1594,
+      "elevationDeltaM": 2
+    },
+    {
+      "id": "paulista_bowl",
+      "name": "Paulista Bowl",
+      "inspiredBy": "Autodromo Jose Carlos Pace - Interlagos (Brazil)",
+      "bacingerId": "br-1940",
+      "tumftmName": "SaoPaulo",
+      "biome": "TWILIGHT_ARCHITECTURE",
+      "difficulty": "medium",
+      "laps": 3,
+      "direction": "CCW",
+      "targetAuthorTimeSec": 57.5,
+      "medalTimesSec": {
+        "author": 57.5,
+        "gold": 60.4,
+        "silver": 66.1,
+        "bronze": 77.6
+      },
+      "defaultWidthM": 15.0,
+      "corners": [
+        {
+          "index": 1,
+          "name": "Plunge Esses",
+          "sNorm": 0.13,
+          "direction": "L",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 2,
+          "name": "Sun Curve",
+          "sNorm": 0.28,
+          "direction": "L",
+          "targetGear": 5,
+          "kerbSide": "inner"
+        },
+        {
+          "index": 3,
+          "name": "Lake Descent",
+          "sNorm": 0.46,
+          "direction": "L",
+          "targetGear": 3,
+          "kerbSide": "both"
+        },
+        {
+          "index": 4,
+          "name": "Infield Hairpin",
+          "sNorm": 0.65,
+          "direction": "R",
+          "targetGear": 2,
+          "kerbSide": "both"
+        },
+        {
+          "index": 5,
+          "name": "Junction Climb",
+          "sNorm": 0.85,
+          "direction": "L",
+          "targetGear": 4,
+          "kerbSide": "inner"
+        }
+      ],
+      "sectors": [
+        0.32,
+        0.68,
+        1.0
+      ],
+      "controlPoints": [
+        [
+          0,
+          10,
+          0,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          235,
+          12,
+          0,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          285,
+          6,
+          -45,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          245,
+          2,
+          -105,
+          14.5,
+          0,
+          "grass"
+        ],
+        [
+          270,
+          0,
+          -225,
+          15,
+          2,
+          "gravel"
+        ],
+        [
+          155,
+          -2,
+          -310,
+          15,
+          0,
+          "grass"
+        ],
+        [
+          25,
+          -4,
+          -270,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -55,
+          -5,
+          -195,
+          14.5,
+          0,
+          "grass"
+        ],
+        [
+          5,
+          -3,
+          -145,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -65,
+          -2,
+          -95,
+          14.5,
+          0,
+          "tarmac_runoff"
+        ],
+        [
+          -195,
+          0,
+          -145,
+          15,
+          0,
+          "gravel"
+        ],
+        [
+          -255,
+          3,
+          -65,
+          15,
+          2,
+          "tarmac_runoff"
+        ],
+        [
+          -145,
+          7,
+          -10,
+          15.5,
+          0,
+          "tarmac_runoff"
+        ]
+      ],
+      "approxLengthM": 1558,
+      "elevationDeltaM": 17
+    }
+  ]
+}

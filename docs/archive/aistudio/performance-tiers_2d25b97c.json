@@ -1,0 +1,51 @@
+{
+  "hubInitialJsGzipMaxKb": 200,
+  "trackTotalDownloadBudgetMb": 6.0,
+  "perTrackIncrementalBudgetMb": 1.5,
+  "physicsFixedHz": 120,
+  "maxPhysicsSubsteps": 8,
+  "tiers": {
+    "low": {
+      "targetFps": 30,
+      "idealFps": 60,
+      "maxFrameTimeP95Ms": 33.3,
+      "dprCap": 1.0,
+      "shadows": false,
+      "blobShadow": true,
+      "maxDrawCalls": 45,
+      "maxTriangles": 80000,
+      "sceneryDensity": 0.35,
+      "antialias": false,
+      "maxParticles": 40,
+      "skidmarkSegments": 120
+    },
+    "medium": {
+      "targetFps": 60,
+      "maxFrameTimeP95Ms": 18.0,
+      "dprCap": 1.5,
+      "shadows": true,
+      "shadowMapSize": 1024,
+      "shadowFrustumHalfExtentM": 55,
+      "maxDrawCalls": 75,
+      "maxTriangles": 160000,
+      "sceneryDensity": 0.7,
+      "antialias": true,
+      "maxParticles": 100,
+      "skidmarkSegments": 300
+    },
+    "high": {
+      "targetFps": 60,
+      "maxFrameTimeP95Ms": 16.6,
+      "dprCap": 2.0,
+      "shadows": true,
+      "shadowMapSize": 2048,
+      "shadowFrustumHalfExtentM": 85,
+      "maxDrawCalls": 110,
+      "maxTriangles": 300000,
+      "sceneryDensity": 1.0,
+      "antialias": true,
+      "maxParticles": 160,
+      "skidmarkSegments": 600
+    }
+  }
+}

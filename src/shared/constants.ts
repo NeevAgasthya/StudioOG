@@ -50,7 +50,8 @@ export const MESSAGE_TYPE_CAPS: Readonly<Record<string, MessageCapEntry>> = {
   'voice:signal': { maxBytes: 16 * 1024, enabledInP0: true, phase: 'P1' },
   'chat:send': { maxBytes: 512, enabledInP0: true, phase: 'P0' },
   'sys:ping': { maxBytes: 512, enabledInP0: true, phase: 'P0' },
-  'sketch:ops': { maxBytes: 32 * 1024, enabledInP0: false, phase: 'P3' },
+  'sketch:ops': { maxBytes: 32 * 1024, enabledInP0: true, phase: 'P3' },
+  'track:event': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
   'sketch:keyframe': { maxBytes: 512 * 1024, enabledInP0: false, phase: 'P3' },
   'track:import': { maxBytes: 32 * 1024, enabledInP0: false, phase: 'P12' },
   'track:submit': { maxBytes: 64 * 1024, enabledInP0: false, phase: 'P14' },
@@ -72,6 +73,7 @@ export const TRACK_MAX_PLAYERS = 8;
  */
 export const BINARY_OPCODE_CAR_TRANSFORM = 0x01;
 export const BINARY_CAR_FRAME_BYTES = 32;
+export const BINARY_COMPACT_CAR_FRAME_BYTES = 28;
 
 /**
  * World bounds and quaternion validation limits for 32-byte binary car frames.
@@ -102,6 +104,7 @@ export const CLIENT_PING_INTERVAL_MS = 5_000;
 export const VISIBILITY_PONG_TIMEOUT_MS = 2_000;
 export const SEAT_GRACE_PERIOD_MS = 30_000;
 export const EMPTY_ROOM_TTL_MS = 60_000;
+export const POST_LEAVE_CAR_FRAME_GRACE_MS = 1_500;
 export const BACKPRESSURE_THRESHOLD_BYTES = 256 * 1024;
 
 /**

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "description": "Optional CC0 optimized .glb trackside prop overrides. When empty, WorldPropsBuilder uses procedural architectural low-poly geometry with zero network overhead.",
+  "models": {}
+}

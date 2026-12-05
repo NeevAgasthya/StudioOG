@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   BINARY_CAR_FRAME_BYTES,
+  BINARY_COMPACT_CAR_FRAME_BYTES,
   BINARY_OPCODE_CAR_TRANSFORM,
   CAR_WORLD_BOUNDS,
   DEFAULT_JSON_MESSAGE_CAP,
@@ -56,6 +57,10 @@ export const AvatarConfigSchema = z
     eyes: z.number().int().min(0).max(15),
     mouth: z.number().int().min(0).max(15),
     accessory: z.number().int().min(0).max(15),
+    carPaintHex: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .optional(),
   })
   .strict();
 
@@ -91,6 +96,7 @@ export type SketchRules = z.infer<typeof SketchRulesSchema>;
 
 export const TrackMultiplayerModeSchema = z.enum([
   'TIME_ATTACK_LIVE',
+  'GRAND_PRIX_RACE',
   'GRAND_PRIX_CUP',
   'KNOCKOUT',
 ]);
@@ -102,10 +108,17 @@ export const TrackRulesSchema = z
     trackId: z
       .string()
       .min(1)
-      .max(64)
-      .refine((id) => isValidTrackId(id), {
-        message: 'Unknown official trackId.',
-      }),
+      .max(16_384)
+      .refine(
+        (id) =>
+          isValidTrackId(id) ||
+          (id.startsWith('TRK1-') &&
+            id.length <= 16_384 &&
+            /^TRK1-[A-Za-z0-9\-_]{8,}$/.test(id)),
+        {
+          message: 'Unknown official trackId or invalid TRK1 share code.',
+        }
+      ),
     sessionMinutes: z.union([z.literal(3), z.literal(5)]),
     laps: z.number().int().min(1).max(10),
     maxPlayers: z.number().int().min(TRACK_MIN_PLAYERS).max(TRACK_MAX_PLAYERS),
@@ -282,6 +295,99 @@ export const SysPingMessageSchema = z
   })
   .strict();
 
+export const SketchPointSchema = z.tuple([
+  z.number().min(0).max(1),
+  z.number().min(0).max(1),
+]);
+export type SketchPoint = z.infer<typeof SketchPointSchema>;
+
+export const SketchStrokeOpSchema = z
+  .object({
+    kind: z.literal('stroke'),
+    id: z.string().min(1).max(64),
+    tool: z.enum(['pen', 'eraser']),
+    color: z
+      .string()
+      .regex(/^#[0-9A-Fa-f]{6}$/)
+      .default('#1D1D1F'),
+    width: z.number().min(1).max(48),
+    opacity: z.number().min(0.1).max(1).optional(),
+    mirror: z.boolean().optional(),
+    points: z.array(SketchPointSchema).min(1).max(256),
+  })
+  .strict();
+
+export const SketchFillOpSchema = z
+  .object({
+    kind: z.literal('fill'),
+    id: z.string().min(1).max(64),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    color: z
+      .string()
+      .regex(/^#[0-9A-Fa-f]{6}$/)
+      .default('#1D1D1F'),
+  })
+  .strict();
+
+export const SketchUndoOpSchema = z
+  .object({
+    kind: z.literal('undo'),
+  })
+  .strict();
+
+export const SketchRedoOpSchema = z
+  .object({
+    kind: z.literal('redo'),
+  })
+  .strict();
+
+export const SketchClearOpSchema = z
+  .object({
+    kind: z.literal('clear'),
+  })
+  .strict();
+
+export const SketchSelectWordOpSchema = z
+  .object({
+    kind: z.literal('select_word'),
+    wordIndex: z.number().int().min(0).max(4),
+  })
+  .strict();
+
+export const SketchOpSchema = z.discriminatedUnion('kind', [
+  SketchStrokeOpSchema,
+  SketchFillOpSchema,
+  SketchUndoOpSchema,
+  SketchRedoOpSchema,
+  SketchClearOpSchema,
+  SketchSelectWordOpSchema,
+]);
+export type SketchOp = z.infer<typeof SketchOpSchema>;
+
+export const SketchOpsClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sketch:ops'),
+    ops: z.array(SketchOpSchema).min(1).max(32),
+  })
+  .strict();
+
+export const TrackEventClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('track:event'),
+    matchSeq: z.number().int().nonnegative(),
+    kind: z.enum(['checkpoint', 'lap_complete', 'race_finish']),
+    checkpointIndex: z.number().int().min(0).max(64),
+    totalCheckpoints: z.number().int().min(1).max(64),
+    lap: z.number().int().min(1).max(20),
+    lapTimeMs: z.number().finite().positive().optional(),
+    raceTimeMs: z.number().finite().positive().optional(),
+    pbEligible: z.boolean().optional(),
+  })
+  .strict();
+
 export const ClientMessageSchema = z.discriminatedUnion('t', [
   SessionHelloMessageSchema,
   ProfileUpdateMessageSchema,
@@ -296,6 +402,8 @@ export const ClientMessageSchema = z.discriminatedUnion('t', [
   LobbyModerateMessageSchema,
   VoiceSignalMessageSchema,
   ChatSendMessageSchema,
+  SketchOpsClientMessageSchema,
+  TrackEventClientMessageSchema,
   SysPingMessageSchema,
 ]);
 
@@ -312,6 +420,8 @@ export type LobbyStartMessage = z.infer<typeof LobbyStartMessageSchema>;
 export type LobbyModerateMessage = z.infer<typeof LobbyModerateMessageSchema>;
 export type VoiceSignalMessage = z.infer<typeof VoiceSignalMessageSchema>;
 export type ChatSendMessage = z.infer<typeof ChatSendMessageSchema>;
+export type SketchOpsClientMessage = z.infer<typeof SketchOpsClientMessageSchema>;
+export type TrackEventClientMessage = z.infer<typeof TrackEventClientMessageSchema>;
 export type SysPingMessage = z.infer<typeof SysPingMessageSchema>;
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -370,6 +480,7 @@ export const RoomSnapshotSchema = z
     roomCode: z.string(),
     hostId: z.string(),
     stateSeq: z.number().int().positive(),
+    matchSeq: z.number().int().nonnegative(),
     serverTimeMs: z.number(),
     selectedGame: StudioGameIdSchema,
     phase: RoomPhaseSchema,
@@ -467,6 +578,105 @@ export const SysErrorMessageSchema = z
   })
   .strict();
 
+export const SketchOpsServerMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sketch:ops'),
+    fromPlayerId: z.string(),
+    ops: z.array(SketchOpSchema),
+  })
+  .strict();
+
+export const SketchFsmPhaseSchema = z.enum([
+  'WAITING',
+  'WORD_SELECTION',
+  'DRAWING',
+  'TURN_END',
+  'GAME_OVER',
+]);
+export type SketchFsmPhase = z.infer<typeof SketchFsmPhaseSchema>;
+
+export const SketchRoundStateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sketch:round_state'),
+    round: z.number().int().min(1),
+    totalRounds: z.number().int().min(1),
+    drawerPlayerId: z.string(),
+    drawerName: z.string(),
+    maskedWord: z.string(),
+    endsAtMs: z.number(),
+    guessedPlayerIds: z.array(z.string()),
+    scores: z.record(z.string(), z.number().int().nonnegative()),
+    phase: z.enum(['drawing', 'reveal', 'finished']),
+    fsmPhase: SketchFsmPhaseSchema.optional(),
+    mode: SketchModeSchema.optional(),
+    revealedWord: z.string().optional(),
+  })
+  .strict();
+
+export const SketchDrawerWordMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sketch:drawer_word'),
+    word: z.string(),
+    wordChoices: z.array(z.string()).optional(),
+    round: z.number().int().min(1),
+  })
+  .strict();
+
+export const SketchHintMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('sketch:hint'),
+    text: z.string(),
+  })
+  .strict();
+
+export const TrackLiveStandingEntrySchema = z
+  .object({
+    playerId: z.string(),
+    playerIdx: z.number().int().min(0).max(255),
+    displayName: z.string(),
+    position: z.number().int().min(1),
+    lap: z.number().int().min(1),
+    checkpoint: z.number().int().min(0),
+    bestLapMs: z.number().finite().positive().nullable(),
+    lastLapMs: z.number().finite().positive().nullable(),
+    finishTimeMs: z.number().finite().positive().nullable(),
+    finished: z.boolean(),
+    eliminated: z.boolean(),
+    eliminatedOnLap: z.number().int().positive().nullable(),
+  })
+  .strict();
+
+export type TrackLiveStandingEntry = z.infer<
+  typeof TrackLiveStandingEntrySchema
+>;
+
+export const TrackRaceStateMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('track:race_state'),
+    matchSeq: z.number().int().nonnegative(),
+    mode: TrackMultiplayerModeSchema,
+    trackId: z.string(),
+    sessionEndsAtMs: z.number().nullable(),
+    totalLaps: z.number().int().min(1),
+    standings: z.array(TrackLiveStandingEntrySchema),
+    knockoutBanner: z
+      .object({
+        eliminatedPlayerId: z.string(),
+        eliminatedDisplayName: z.string(),
+        lap: z.number().int().min(1),
+      })
+      .strict()
+      .nullable(),
+    sessionFinished: z.boolean(),
+    plausibilityRejections: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const ServerMessageSchema = z.discriminatedUnion('t', [
   SessionWelcomeMessageSchema,
   RoomStateMessageSchema,
@@ -474,6 +684,11 @@ export const ServerMessageSchema = z.discriminatedUnion('t', [
   RoomKickedMessageSchema,
   VoiceSignalServerMessageSchema,
   ChatBroadcastMessageSchema,
+  SketchOpsServerMessageSchema,
+  SketchRoundStateMessageSchema,
+  SketchDrawerWordMessageSchema,
+  SketchHintMessageSchema,
+  TrackRaceStateMessageSchema,
   SysPongMessageSchema,
   SysErrorMessageSchema,
 ]);
@@ -486,6 +701,15 @@ export type VoiceSignalServerMessage = z.infer<
   typeof VoiceSignalServerMessageSchema
 >;
 export type ChatBroadcastMessage = z.infer<typeof ChatBroadcastMessageSchema>;
+export type SketchOpsServerMessage = z.infer<typeof SketchOpsServerMessageSchema>;
+export type SketchRoundStateMessage = z.infer<
+  typeof SketchRoundStateMessageSchema
+>;
+export type SketchDrawerWordMessage = z.infer<
+  typeof SketchDrawerWordMessageSchema
+>;
+export type SketchHintMessage = z.infer<typeof SketchHintMessageSchema>;
+export type TrackRaceStateMessage = z.infer<typeof TrackRaceStateMessageSchema>;
 export type SysPongMessage = z.infer<typeof SysPongMessageSchema>;
 export type SysErrorMessage = z.infer<typeof SysErrorMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
@@ -773,6 +997,7 @@ export function isU16NewerOrEqual(next: number, prev: number): boolean {
 
 export interface CarTransformFrame {
   readonly playerIdx: number;
+  readonly matchSeq?: number;
   readonly seq: number;
   readonly timestamp: number;
   readonly position: readonly [number, number, number];
@@ -794,6 +1019,219 @@ export interface CarTransformFrame {
 export type BinaryDecodeOutcome =
   | { readonly ok: true; readonly frame: CarTransformFrame }
   | { readonly ok: false; readonly code: ProtocolErrorCode; readonly reason: string };
+
+/**
+ * Encodes a Phase 7 compact 28-byte binary car transform frame at 20 Hz:
+ * [0: opcode, 1: playerIdx, 2: flagsByte, 3: matchSeq, 4..5: seq,
+ *  6..17: x/y/z f32, 18..23: smallest-three quat i16x3, 24..25: speed u16,
+ *  26: steer i8, 27: (lap<<5)|checkpoint u8]
+ */
+export function encodeCompactCarTransformFrame(
+  frame: CarTransformFrame
+): Uint8Array {
+  const buffer = new ArrayBuffer(BINARY_COMPACT_CAR_FRAME_BYTES);
+  const view = new DataView(buffer);
+
+  let [qx, qy, qz, qw] = frame.quaternion;
+  const norm = Math.hypot(qx, qy, qz, qw);
+  if (norm > 1e-8) {
+    qx /= norm;
+    qy /= norm;
+    qz /= norm;
+    qw /= norm;
+  } else {
+    qx = 0;
+    qy = 0;
+    qz = 0;
+    qw = 1;
+  }
+
+  const comps = [qx, qy, qz, qw];
+  let largestIdx = 0;
+  let largestAbs = Math.abs(comps[0]);
+  for (let i = 1; i < 4; i++) {
+    const a = Math.abs(comps[i]);
+    if (a > largestAbs) {
+      largestAbs = a;
+      largestIdx = i;
+    }
+  }
+
+  const sign = comps[largestIdx] < 0 ? -1 : 1;
+  const kept: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    if (i !== largestIdx) {
+      kept.push(comps[i] * sign);
+    }
+  }
+
+  let flagsByte = largestIdx & 0x03;
+  if (frame.flags.braking) flagsByte |= 1 << 2;
+  if (frame.flags.boosting) flagsByte |= 1 << 3;
+  if (frame.flags.drifting) flagsByte |= 1 << 4;
+  if (frame.flags.airborne) flagsByte |= 1 << 5;
+
+  view.setUint8(0, BINARY_OPCODE_CAR_TRANSFORM);
+  view.setUint8(1, frame.playerIdx & 0xff);
+  view.setUint8(2, flagsByte);
+  view.setUint8(3, (frame.matchSeq ?? 1) & 0xff);
+  view.setUint16(4, frame.seq & 0xffff, true);
+
+  view.setFloat32(6, frame.position[0], true);
+  view.setFloat32(10, frame.position[1], true);
+  view.setFloat32(14, frame.position[2], true);
+
+  for (let i = 0; i < 3; i++) {
+    const quantized = Math.max(
+      -32767,
+      Math.min(32767, Math.round(kept[i] * QUAT_SMALLEST_THREE_SCALE))
+    );
+    view.setInt16(18 + i * 2, quantized, true);
+  }
+
+  const speedCentimetersPerSec = Math.max(
+    0,
+    Math.min(65535, Math.round(frame.speedMetersPerSec * 100))
+  );
+  view.setUint16(24, speedCentimetersPerSec, true);
+
+  const steerClamped = Math.max(-1, Math.min(1, frame.steer));
+  view.setInt8(26, Math.round(steerClamped * 127));
+
+  const progressByte =
+    ((Math.max(0, Math.min(7, frame.lap)) & 0x07) << 5) |
+    (Math.max(0, Math.min(31, frame.checkpoint)) & 0x1f);
+  view.setUint8(27, progressByte);
+
+  return new Uint8Array(buffer);
+}
+
+export function decodeCompactCarTransformFrame(
+  bytes: Uint8Array | ArrayBuffer
+): BinaryDecodeOutcome {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (u8.byteLength !== BINARY_COMPACT_CAR_FRAME_BYTES) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Compact binary car frame must be ${BINARY_COMPACT_CAR_FRAME_BYTES} bytes (got ${u8.byteLength}).`,
+    };
+  }
+  if (u8[0] !== BINARY_OPCODE_CAR_TRANSFORM) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Unknown binary opcode 0x${u8[0].toString(16).padStart(2, '0')}.`,
+    };
+  }
+
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const playerIdx = view.getUint8(1);
+  const flagsByte = view.getUint8(2);
+  if ((flagsByte & 0xc0) !== 0) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Non-zero reserved bits in compact binary car frame flags.',
+    };
+  }
+  const matchSeq = view.getUint8(3);
+  const seq = view.getUint16(4, true);
+
+  const px = view.getFloat32(6, true);
+  const py = view.getFloat32(10, true);
+  const pz = view.getFloat32(14, true);
+  if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Non-finite position coordinates in binary car frame.',
+    };
+  }
+  if (
+    px < CAR_WORLD_BOUNDS.minX ||
+    px > CAR_WORLD_BOUNDS.maxX ||
+    py < CAR_WORLD_BOUNDS.minY ||
+    py > CAR_WORLD_BOUNDS.maxY ||
+    pz < CAR_WORLD_BOUNDS.minZ ||
+    pz > CAR_WORLD_BOUNDS.maxZ
+  ) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: 'Position coordinates out of world bounds.',
+    };
+  }
+
+  const c0 = view.getInt16(18, true) / QUAT_SMALLEST_THREE_SCALE;
+  const c1 = view.getInt16(20, true) / QUAT_SMALLEST_THREE_SCALE;
+  const c2 = view.getInt16(22, true) / QUAT_SMALLEST_THREE_SCALE;
+  const sumSq = c0 * c0 + c1 * c1 + c2 * c2;
+  if (!Number.isFinite(sumSq) || sumSq > QUAT_MAX_SQUARED_NORM) {
+    return {
+      ok: false,
+      code: 'bad_frame',
+      reason: `Quaternion kept components squared norm ${sumSq.toFixed(5)} exceeds ceiling ${QUAT_MAX_SQUARED_NORM}.`,
+    };
+  }
+
+  const droppedIdx = flagsByte & 0x03;
+  const droppedVal = Math.sqrt(Math.max(0, 1 - sumSq));
+  const rawQuat: [number, number, number, number] = [0, 0, 0, 0];
+  let keptCursor = 0;
+  const keptVals = [c0, c1, c2];
+  for (let i = 0; i < 4; i++) {
+    if (i === droppedIdx) {
+      rawQuat[i] = droppedVal;
+    } else {
+      rawQuat[i] = keptVals[keptCursor++];
+    }
+  }
+  const totalLen = Math.hypot(rawQuat[0], rawQuat[1], rawQuat[2], rawQuat[3]);
+  const quat: [number, number, number, number] =
+    totalLen > 1e-8
+      ? [
+          rawQuat[0] / totalLen,
+          rawQuat[1] / totalLen,
+          rawQuat[2] / totalLen,
+          rawQuat[3] / totalLen,
+        ]
+      : [0, 0, 0, 1];
+
+  const speedMetersPerSec = view.getUint16(24, true) / 100;
+  const steer = Math.max(-1, Math.min(1, view.getInt8(26) / 127));
+  const progressByte = view.getUint8(27);
+  const lap = Math.max(1, (progressByte >> 5) & 0x07);
+  const checkpoint = progressByte & 0x1f;
+  const braking = (flagsByte & (1 << 2)) !== 0;
+  const boosting = (flagsByte & (1 << 3)) !== 0;
+  const drifting = (flagsByte & (1 << 4)) !== 0;
+  const airborne = (flagsByte & (1 << 5)) !== 0;
+
+  return {
+    ok: true,
+    frame: {
+      playerIdx,
+      matchSeq,
+      seq,
+      timestamp: (seq * 50) & 0xffff,
+      position: [px, py, pz],
+      quaternion: quat,
+      speedMetersPerSec,
+      checkpoint,
+      lap,
+      steer,
+      throttle: braking ? 0 : speedMetersPerSec > 0.2 || boosting ? 1 : 0,
+      brakeInput: braking ? 1 : 0,
+      flags: {
+        braking,
+        boosting,
+        drifting,
+        airborne,
+      },
+    },
+  };
+}
 
 export function encodeCarTransformFrame(frame: CarTransformFrame): Uint8Array {
   const buffer = new ArrayBuffer(BINARY_CAR_FRAME_BYTES);
@@ -890,11 +1328,15 @@ export function decodeCarTransformFrame(bytes: Uint8Array | ArrayBuffer): Binary
     };
   }
 
+  if (u8.byteLength === BINARY_COMPACT_CAR_FRAME_BYTES) {
+    return decodeCompactCarTransformFrame(u8);
+  }
+
   if (u8.byteLength !== BINARY_CAR_FRAME_BYTES) {
     return {
       ok: false,
       code: 'bad_frame',
-      reason: `Binary car frame must be exactly ${BINARY_CAR_FRAME_BYTES} bytes (got ${u8.byteLength}).`,
+      reason: `Binary car frame must be ${BINARY_COMPACT_CAR_FRAME_BYTES} or ${BINARY_CAR_FRAME_BYTES} bytes (got ${u8.byteLength}).`,
     };
   }
 

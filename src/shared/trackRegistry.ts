@@ -7,6 +7,7 @@
 import {
   CIRCUIT_BLUEPRINTS,
   type CircuitBlueprint,
+  type CircuitCalendarBiome,
   type TrackBiomeId,
   type TrackDifficulty,
   type TrackMedalsMs,
@@ -14,6 +15,7 @@ import {
 } from './circuitBlueprints.ts';
 
 export type {
+  CircuitCalendarBiome,
   TrackBiomeId,
   TrackDifficulty,
   TrackMedalsMs,
@@ -24,9 +26,11 @@ export interface TrackRegistryEntry {
   readonly id: string;
   readonly name: string;
   readonly subtitle: string;
+  readonly calendarBiome: CircuitCalendarBiome;
   readonly biome: TrackBiomeId;
   readonly timeOfDay: TrackTimeOfDay;
   readonly difficulty: TrackDifficulty;
+  readonly direction: 'CW' | 'CCW';
   readonly isStreet: boolean;
   readonly isCoastal: boolean;
   readonly isBonus: boolean;
@@ -35,6 +39,7 @@ export interface TrackRegistryEntry {
   readonly lengthMeters: number;
   readonly cornerCount: number;
   readonly elevationGainMeters: number;
+  readonly sectors: readonly [number, number, number];
   readonly medalsMs: TrackMedalsMs;
   /**
    * Normalized 2D plan-view points ([x, y] in 0..100 SVG space) for instant minimap rendering.
@@ -46,15 +51,14 @@ export interface TrackRegistryEntry {
   readonly minimapStart: readonly [number, number];
 }
 
-function computeClosedPolylineLength(
-  pts: readonly (readonly [number, number])[]
-): number {
+function computeClosedPolylineLength(bp: CircuitBlueprint): number {
+  const pts = bp.controlPoints3D;
   let len = 0;
   const n = pts.length;
   for (let i = 0; i < n; i++) {
-    const [x0, z0] = pts[i];
-    const [x1, z1] = pts[(i + 1) % n];
-    len += Math.hypot(x1 - x0, z1 - z0);
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    len += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
   }
   return Math.round(len);
 }
@@ -62,16 +66,16 @@ function computeClosedPolylineLength(
 function computeElevationRange(bp: CircuitBlueprint): number {
   let minY = Infinity;
   let maxY = -Infinity;
-  for (const kf of bp.elevationProfile) {
-    if (kf.y < minY) minY = kf.y;
-    if (kf.y > maxY) maxY = kf.y;
+  for (const cp of bp.controlPoints3D) {
+    if (cp.y < minY) minY = cp.y;
+    if (cp.y > maxY) maxY = cp.y;
   }
   if (!Number.isFinite(minY) || !Number.isFinite(maxY)) return 0;
   return Math.round(maxY - minY);
 }
 
 /**
- * Evaluates a smooth closed centripetal Catmull-Rom curve in 2D XZ so minimaps
+ * Evaluates a smooth closed Catmull-Rom curve in 2D XZ so minimaps
  * match the exact 3D compiled spline without importing Three.js.
  */
 function sampleClosedCatmullRom2D(
@@ -141,17 +145,20 @@ export const TRACK_REGISTRY: readonly TrackRegistryEntry[] =
       id: bp.id,
       name: bp.name,
       subtitle: bp.subtitle,
+      calendarBiome: bp.calendarBiome,
       biome: bp.biome,
       timeOfDay: bp.timeOfDay,
       difficulty: bp.difficulty,
+      direction: bp.direction,
       isStreet: bp.isStreet,
       isCoastal: bp.isCoastal,
       isBonus: bp.isBonus,
       hasIntendedCrossover: bp.hasIntendedCrossover,
       defaultLaps: bp.defaultLaps,
-      lengthMeters: computeClosedPolylineLength(bp.controlPointsXZ),
+      lengthMeters: computeClosedPolylineLength(bp),
       cornerCount: bp.corners.length,
       elevationGainMeters: computeElevationRange(bp),
+      sectors: bp.sectors,
       medalsMs: bp.medalsMs,
       minimapOutline: outline,
       minimapStart: outline[0] ?? [50, 50],
@@ -169,3 +176,78 @@ export function isValidTrackId(trackId: string): boolean {
 export function getTrackRegistryEntry(trackId: string): TrackRegistryEntry {
   return TRACK_REGISTRY.find((t) => t.id === trackId) ?? TRACK_REGISTRY[0];
 }
+
+export type TrackBiomeFilterGroup =
+  | 'all'
+  | 'alpine'
+  | 'desert_coastal'
+  | 'nordic'
+  | 'twilight';
+
+export const TRACK_BIOME_FILTER_TABS: readonly {
+  readonly id: TrackBiomeFilterGroup;
+  readonly label: string;
+}[] = [
+  { id: 'all', label: 'All (12)' },
+  { id: 'alpine', label: 'Alpine' },
+  { id: 'desert_coastal', label: 'Desert / Coastal' },
+  { id: 'nordic', label: 'Nordic' },
+  { id: 'twilight', label: 'Twilight' },
+];
+
+export function getTrackBiomeGroup(
+  biome: TrackRegistryEntry['biome']
+): Exclude<TrackBiomeFilterGroup, 'all'> {
+  switch (biome) {
+    case 'alpine':
+    case 'forest':
+      return 'alpine';
+    case 'desert':
+    case 'coastal':
+      return 'desert_coastal';
+    case 'nordic':
+      return 'nordic';
+    case 'twilight':
+    case 'urban':
+      return 'twilight';
+  }
+}
+
+export function filterTracksByBiomeGroup(
+  tracks: readonly TrackRegistryEntry[],
+  group: TrackBiomeFilterGroup
+): readonly TrackRegistryEntry[] {
+  if (group === 'all') return tracks;
+  return tracks.filter((t) => getTrackBiomeGroup(t.biome) === group);
+}
+
+export function getNextCircuitId(currentTrackId: string): string {
+  const idx = TRACK_REGISTRY.findIndex((t) => t.id === currentTrackId);
+  if (idx === -1) return TRACK_REGISTRY[0].id;
+  return TRACK_REGISTRY[(idx + 1) % TRACK_REGISTRY.length].id;
+}
+
+export function getMedalForTime(
+  ms: number | null,
+  medals: { author: number; gold: number; silver: number; bronze: number }
+): {
+  tier: 'author' | 'gold' | 'silver' | 'bronze';
+  label: string;
+  color: string;
+} | null {
+  if (ms === null) return null;
+  if (ms <= medals.author) {
+    return { tier: 'author', label: 'Author', color: '#30D158' };
+  }
+  if (ms <= medals.gold) {
+    return { tier: 'gold', label: 'Gold', color: '#D4A017' };
+  }
+  if (ms <= medals.silver) {
+    return { tier: 'silver', label: 'Silver', color: '#8E8E93' };
+  }
+  if (ms <= medals.bronze) {
+    return { tier: 'bronze', label: 'Bronze', color: '#B87333' };
+  }
+  return null;
+}
+
