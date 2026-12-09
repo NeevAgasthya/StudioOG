@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Compass, Film, Flag, Layers, Palette, PenTool, Timer } from 'lucide-react';
+import { Compass, Eye, Film, Flag, Layers, Palette, PenTool, Timer } from 'lucide-react';
 import type { StudioGameId } from '../shared/protocol.ts';
 import { DEFAULT_TRACK_ID } from '../shared/trackRegistry.ts';
 import { triggerHaptic } from '../services/haptics.ts';
@@ -16,6 +16,9 @@ export interface GameSelectorProps {
   readonly onOpenGarage?: () => void;
   readonly onOpenTrackEditor?: () => void;
   readonly onLaunchSoloSketch?: () => void;
+  readonly onLaunchSoloBureau?: () => void;
+  readonly onOpenBureauWardrobe?: () => void;
+  readonly liveBureauPlayers?: number;
   /**
    * Per docs/AUDIT.md & P0 decision, the TFI launcher card stays hidden until
    * `src/games/tfi/*` modules are present in the workspace.
@@ -101,6 +104,9 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
   onOpenGarage,
   onOpenTrackEditor,
   onLaunchSoloSketch,
+  onLaunchSoloBureau,
+  onOpenBureauWardrobe,
+  liveBureauPlayers = 0,
   tfiAvailable = false,
   onLaunchTfi,
 }) => {
@@ -117,7 +123,7 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
 
       <div
         className={`grid grid-cols-1 ${
-          tfiAvailable ? 'md:grid-cols-3' : 'md:grid-cols-2'
+          onLaunchSoloBureau || tfiAvailable ? 'md:grid-cols-3' : 'md:grid-cols-2'
         } gap-5`}
       >
         {/* Card 1: Sketch */}
@@ -364,7 +370,166 @@ export const GameSelector: React.FC<GameSelectorProps> = ({
           </div>
         </ParallaxCard>
 
-        {/* Card 3: TFI (Wrapped in GameErrorBoundary; hidden unless tfiAvailable is true) */}
+        {/* Card 3: Bureau 13: Case 01 — The Exposure */}
+        {onLaunchSoloBureau ? (
+          <ParallaxCard
+            selected={selectedGame === 'bureau'}
+            onClick={() => onSelectGame('bureau')}
+            ariaLabel="Select Bureau 13: Case 01 — The Exposure multiplayer mystery"
+          >
+            {/* Procedural obsidian-and-tungsten forensic header */}
+            <div className="h-40 w-full bg-[#09090B] relative overflow-hidden flex items-center justify-center border-b border-[var(--studio-hairline)]">
+              <svg
+                viewBox="0 0 360 160"
+                className="w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="b13TungstenCone" x1="0%" y1="50%" x2="100%" y2="50%">
+                    <stop offset="0%" stopColor="#D4A359" stopOpacity="0.48" />
+                    <stop offset="100%" stopColor="#D4A359" stopOpacity="0.02" />
+                  </linearGradient>
+                  <radialGradient id="b13Safelight" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stopColor="#9B1C1C" stopOpacity="0.65" />
+                    <stop offset="100%" stopColor="#9B1C1C" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+                {/* Colonial rain window mullions */}
+                <rect x="0" y="0" width="360" height="160" fill="#09090B" />
+                <line x1="120" y1="0" x2="120" y2="160" stroke="#1F2227" strokeWidth="1.5" />
+                <line x1="240" y1="0" x2="240" y2="160" stroke="#1F2227" strokeWidth="1.5" />
+                <line x1="0" y1="80" x2="360" y2="80" stroke="#1F2227" strokeWidth="1.5" />
+                {/* Diagonal monsoon streaks */}
+                <path
+                  d="M 42 12 L 28 54 M 96 22 L 82 66 M 156 10 L 142 56 M 298 18 L 284 62 M 332 42 L 318 88"
+                  stroke="#9FB3A8"
+                  strokeOpacity="0.24"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+                {/* Volumetric tungsten flashlight cone */}
+                <polygon
+                  points="52,88 308,24 308,144"
+                  fill="url(#b13TungstenCone)"
+                />
+                {/* Crimson darkroom doorway safelight glow */}
+                <circle cx="272" cy="54" r="46" fill="url(#b13Safelight)" />
+                {/* Corkboard dossier card & oxblood red string */}
+                <rect
+                  x="184"
+                  y="40"
+                  width="96"
+                  height="78"
+                  rx="8"
+                  fill="#141417"
+                  stroke="#D4A359"
+                  strokeOpacity="0.55"
+                  strokeWidth="1.4"
+                />
+                <line
+                  x1="202"
+                  y1="62"
+                  x2="262"
+                  y2="96"
+                  stroke="#9B1C1C"
+                  strokeWidth="2"
+                />
+                <circle cx="202" cy="62" r="3.5" fill="#D4A359" />
+                <circle cx="262" cy="96" r="3.5" fill="#D4A359" />
+                <circle cx="52" cy="88" r="5.5" fill="#D4A359" />
+                {/* Frozen 11:42 brass timestamp */}
+                <text
+                  x="196"
+                  y="108"
+                  fill="#D8C7A8"
+                  fontFamily="monospace"
+                  fontSize="10"
+                  letterSpacing="1.2"
+                >
+                  11:42 · ROLL #09
+                </text>
+              </svg>
+            </div>
+
+            <div className="p-6 flex-1 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--studio-ink-2)]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-ink)]">
+                    <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Bureau 13 · Case 01</span>
+                  </span>
+                  <span className="tabular-nums">
+                    {liveBureauPlayers > 0
+                      ? `${liveBureauPlayers} Active · 1–8P`
+                      : '1–8 Players · Spatial Voice'}
+                  </span>
+                </div>
+                <h3 className="text-xl font-semibold tracking-[-0.03em] text-[var(--studio-ink)] mt-2">
+                  The Exposure
+                </h3>
+                <p className="text-xs sm:text-sm text-[var(--studio-ink-2)] mt-1.5 leading-relaxed">
+                  Co-op 3D forensic mystery across Secunderabad with live Corkboard sync, VHF Dispatch radio, volumetric flashlight, and darkroom optics.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-xs font-medium text-[var(--studio-blue)]">
+                  {selectedGame === 'bureau'
+                    ? 'Selected for Room'
+                    : 'Select Bureau 13'}
+                </span>
+                <div className="flex items-center gap-2">
+                  {onOpenBureauWardrobe ? (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic('select');
+                        soundFx.playUiClick();
+                        onOpenBureauWardrobe();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenBureauWardrobe();
+                        }
+                      }}
+                      className="min-h-[38px] px-3 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity whitespace-nowrap"
+                    >
+                      <Palette className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Customize Detective</span>
+                    </span>
+                  ) : null}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      triggerHaptic('select');
+                      soundFx.playUiClick();
+                      onLaunchSoloBureau();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onLaunchSoloBureau();
+                      }
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-[10px] bg-[var(--studio-ink)] text-[var(--studio-surface)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Solo Suite</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </ParallaxCard>
+        ) : null}
+
+        {/* Card 4: TFI (Wrapped in GameErrorBoundary; hidden unless tfiAvailable is true) */}
         {tfiAvailable ? (
           <GameErrorBoundary
             gameTitle="TFI"

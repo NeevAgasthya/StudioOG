@@ -513,6 +513,21 @@ export async function createStudioServer(
         roomRegistry.handleTrackEvent(session, msg);
         return;
       }
+
+      if (
+        msg.t === 'bureau:role_select' ||
+        msg.t === 'bureau:avatar_update' ||
+        msg.t === 'bureau:travel' ||
+        msg.t === 'bureau:interact' ||
+        msg.t === 'bureau:corkboard_pin' ||
+        msg.t === 'bureau:corkboard_link' ||
+        msg.t === 'bureau:phone_call' ||
+        msg.t === 'bureau:final_accuse' ||
+        msg.t === 'bureau:transform'
+      ) {
+        roomRegistry.handleBureauMessage(session, msg);
+        return;
+      }
     });
 
     const cleanupConnection = () => {

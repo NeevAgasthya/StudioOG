@@ -73,27 +73,52 @@ function loadSavedCarPaintHex(loc: Storage | undefined): string | undefined {
   return undefined;
 }
 
+function loadSavedDetectiveWardrobe(
+  loc: Storage | undefined
+): AvatarConfig['detective'] | undefined {
+  const raw = safeGetStorage(loc, 'studio-arcade:bureau:detective-wardrobe:v1');
+  if (!raw) return undefined;
+  try {
+    const parsed = AvatarConfigSchema.shape.detective.safeParse(JSON.parse(raw));
+    if (parsed.success && parsed.data) {
+      return parsed.data;
+    }
+  } catch {
+    // Ignore malformed wardrobe cache
+  }
+  return undefined;
+}
+
 function loadSavedAvatar(loc: Storage | undefined): AvatarConfig {
   const paintHex = loadSavedCarPaintHex(loc);
+  const detective = loadSavedDetectiveWardrobe(loc);
   const raw = safeGetStorage(loc, LOCAL_AVATAR_KEY);
   if (!raw) {
-    return paintHex
-      ? { ...DEFAULT_AVATAR_CONFIG, carPaintHex: paintHex }
-      : { ...DEFAULT_AVATAR_CONFIG };
+    return {
+      ...DEFAULT_AVATAR_CONFIG,
+      ...(paintHex ? { carPaintHex: paintHex } : {}),
+      ...(detective ? { detective } : {}),
+    };
   }
   try {
     const parsed = AvatarConfigSchema.safeParse(JSON.parse(raw));
     if (parsed.success) {
-      return !parsed.data.carPaintHex && paintHex
-        ? { ...parsed.data, carPaintHex: paintHex }
-        : parsed.data;
+      return {
+        ...parsed.data,
+        ...(!parsed.data.carPaintHex && paintHex
+          ? { carPaintHex: paintHex }
+          : {}),
+        ...(!parsed.data.detective && detective ? { detective } : {}),
+      };
     }
   } catch {
     // Ignore invalid stored avatar JSON
   }
-  return paintHex
-    ? { ...DEFAULT_AVATAR_CONFIG, carPaintHex: paintHex }
-    : { ...DEFAULT_AVATAR_CONFIG };
+  return {
+    ...DEFAULT_AVATAR_CONFIG,
+    ...(paintHex ? { carPaintHex: paintHex } : {}),
+    ...(detective ? { detective } : {}),
+  };
 }
 
 function tryHoldIdentityWebLock(playerId: string): Promise<boolean> {
@@ -190,4 +215,11 @@ export function persistPreferredDisplayName(displayName: string): void {
 export function persistPreferredAvatar(avatar: AvatarConfig): void {
   const loc = typeof window !== 'undefined' ? window.localStorage : undefined;
   safeSetStorage(loc, LOCAL_AVATAR_KEY, JSON.stringify(avatar));
+  if (avatar.detective) {
+    safeSetStorage(
+      loc,
+      'studio-arcade:bureau:detective-wardrobe:v1',
+      JSON.stringify(avatar.detective)
+    );
+  }
 }

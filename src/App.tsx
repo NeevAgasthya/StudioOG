@@ -75,6 +75,14 @@ const LazyTrackEditorView = lazy(() =>
 const LazySketchGame = lazy(() =>
   importWithRetry(() => import('./games/sketch/SketchGame.tsx'))
 );
+const LazyBureauGame = lazy(() =>
+  importWithRetry(() => import('./games/bureau/BureauGame.tsx'))
+);
+const LazyCharacterCustomizer = lazy(() =>
+  importWithRetry(() =>
+    import('./games/bureau/characters/CharacterCustomizer.tsx')
+  )
+);
 const LazyLobby = lazy(() =>
   importWithRetry(() =>
     import('./components/Lobby.tsx').then((m) => ({ default: m.Lobby }))
@@ -85,15 +93,24 @@ const StudioLazyFallback: React.FC<{
   readonly title: string;
   readonly onRetry: () => void;
 }> = ({ title, onRetry }) => (
-  <div className="w-full h-[calc(100dvh-5rem)] rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] flex flex-col items-center justify-center gap-4 p-6 text-center">
-    <div className="text-sm font-medium text-[var(--studio-ink)]">{title}</div>
-    <div className="w-48 h-1.5 rounded-full bg-[var(--studio-secondary)] overflow-hidden">
-      <div className="h-full w-2/3 rounded-full bg-[var(--studio-blue)] animate-pulse" />
+  <div className="w-full h-[calc(100dvh-5rem)] rounded-[22px] studio-glass border border-[var(--studio-hairline)] flex flex-col items-center justify-center gap-4 p-6 text-center">
+    <div className="text-sm font-medium tracking-[-0.02em] text-[var(--studio-ink)]">
+      {title}
+    </div>
+    <div
+      role="progressbar"
+      aria-label={title}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={68}
+      className="w-56 h-1.5 rounded-full bg-[var(--studio-secondary)] overflow-hidden"
+    >
+      <div className="h-full w-2/3 rounded-full bg-[var(--studio-blue)] transition-all duration-300" />
     </div>
     <button
       type="button"
       onClick={onRetry}
-      className="min-h-[34px] px-3.5 rounded-[10px] bg-[var(--studio-secondary)] text-[var(--studio-ink-2)] hover:text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5"
+      className="min-h-[44px] px-4 rounded-[12px] bg-[var(--studio-secondary)] text-[var(--studio-ink-2)] hover:text-[var(--studio-ink)] text-xs font-medium inline-flex items-center gap-1.5"
     >
       <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
       <span>Retry Load</span>
@@ -140,6 +157,8 @@ export default function App() {
   const [garageOpen, setGarageOpen] = useState(false);
   const [trackEditorOpen, setTrackEditorOpen] = useState(false);
   const [soloSketchActive, setSoloSketchActive] = useState(false);
+  const [soloBureauActive, setSoloBureauActive] = useState(false);
+  const [bureauWardrobeOpen, setBureauWardrobeOpen] = useState(false);
   const [soloTrackId, setSoloTrackId] = useState<string>(
     () => urlQueryConfig.verifyTrackId ?? DEFAULT_TRACK_ID
   );
@@ -376,11 +395,14 @@ export default function App() {
         className={`flex-1 max-w-[1200px] w-full mx-auto flex flex-col gap-6 ${
           garageOpen ||
           trackEditorOpen ||
+          bureauWardrobeOpen ||
           soloTrackActive ||
           soloSketchActive ||
+          soloBureauActive ||
           (activeRoom?.phase === 'IN_GAME' &&
             (activeRoom.selectedGame === 'track' ||
-              activeRoom.selectedGame === 'sketch'))
+              activeRoom.selectedGame === 'sketch' ||
+              activeRoom.selectedGame === 'bureau'))
             ? 'px-3 sm:px-6 py-3'
             : 'px-6 py-8'
         }`}
@@ -582,6 +604,63 @@ export default function App() {
               />
             </Suspense>
           </GameErrorBoundary>
+        ) : bureauWardrobeOpen && activeRoom?.phase !== 'IN_GAME' ? (
+          <GameErrorBoundary
+            key={`wardrobe-${lazyLoadKey}`}
+            gameTitle="Bureau 13 3D Wardrobe"
+            onExitToHub={() => setBureauWardrobeOpen(false)}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading Bureau 13 3D Wardrobe..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyCharacterCustomizer
+                initialConfig={snapshot?.avatar.detective}
+                onExitWardrobe={() => setBureauWardrobeOpen(false)}
+                onWardrobeChange={(cfg) => {
+                  clientRef.current?.updateDetectiveWardrobe(cfg);
+                }}
+                onLaunchBureau={
+                  !activeRoom
+                    ? (cfg) => {
+                        clientRef.current?.updateDetectiveWardrobe(cfg);
+                        setBureauWardrobeOpen(false);
+                        setSoloBureauActive(true);
+                        window.scrollTo({ top: 0, behavior: 'instant' });
+                      }
+                    : undefined
+                }
+              />
+            </Suspense>
+          </GameErrorBoundary>
+        ) : soloBureauActive && !activeRoom ? (
+          <GameErrorBoundary
+            key={`bureau-${lazyLoadKey}`}
+            gameTitle="Bureau 13: Case 01 — The Exposure"
+            onExitToHub={() => setSoloBureauActive(false)}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading Bureau 13 Forensic Engine..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyBureauGame
+                wardrobeConfig={snapshot?.avatar.detective}
+                onOpenWardrobe={() => {
+                  setSoloBureauActive(false);
+                  setBureauWardrobeOpen(true);
+                }}
+                onExitBureau={() => setSoloBureauActive(false)}
+              />
+            </Suspense>
+          </GameErrorBoundary>
         ) : !activeRoom ? (
           <div className="flex flex-col gap-8">
             <EntryScreen
@@ -635,6 +714,16 @@ export default function App() {
               onLaunchSoloSketch={() => {
                 setSelectedHubGame('sketch');
                 setSoloSketchActive(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onLaunchSoloBureau={() => {
+                setSelectedHubGame('bureau');
+                setSoloBureauActive(true);
+                window.scrollTo({ top: 0, behavior: 'instant' });
+              }}
+              onOpenBureauWardrobe={() => {
+                setSelectedHubGame('bureau');
+                setBureauWardrobeOpen(true);
                 window.scrollTo({ top: 0, behavior: 'instant' });
               }}
             />
@@ -728,6 +817,48 @@ export default function App() {
               />
             </Suspense>
           </GameErrorBoundary>
+        ) : activeRoom.phase === 'IN_GAME' &&
+          activeRoom.selectedGame === 'bureau' ? (
+          <GameErrorBoundary
+            key={`bureau-mp-${lazyLoadKey}`}
+            gameTitle="Bureau 13: Case 01 — The Exposure"
+            onExitToHub={() => {
+              voiceRef.current?.clearBureauVoiceRouting();
+              clientRef.current?.setLobbyStart('cancel');
+            }}
+          >
+            <Suspense
+              fallback={
+                <StudioLazyFallback
+                  title="Loading Bureau 13 Multiplayer Forensic Engine..."
+                  onRetry={() => setLazyLoadKey((k) => k + 1)}
+                />
+              }
+            >
+              <LazyBureauGame
+                isMultiplayer={true}
+                isHost={activeRoom.hostId === (snapshot?.playerId ?? '')}
+                selfPlayerId={snapshot?.playerId ?? ''}
+                wardrobeConfig={snapshot?.avatar.detective}
+                lobbyPlayerCount={activeRoom.players.length}
+                bureauVoiceMode={
+                  activeRoom.bureauRules?.voiceMode ?? 'spatial_radio'
+                }
+                wsClient={clientRef.current}
+                voiceEngine={voiceRef.current}
+                bureauState={snapshot?.bureauState ?? null}
+                onExitBureau={() => {
+                  voiceRef.current?.clearBureauVoiceRouting();
+                  if (activeRoom.hostId === (snapshot?.playerId ?? '')) {
+                    clientRef.current?.setLobbyStart('cancel');
+                  } else {
+                    voiceRef.current?.disconnect();
+                    clientRef.current?.leaveRoom();
+                  }
+                }}
+              />
+            </Suspense>
+          </GameErrorBoundary>
         ) : (
           <Suspense
             fallback={
@@ -761,6 +892,7 @@ export default function App() {
               onSendChat={(text) => clientRef.current?.sendChat(text)}
               onOpenGarage={() => setGarageOpen(true)}
               onOpenTrackEditor={() => setTrackEditorOpen(true)}
+              onOpenBureauWardrobe={() => setBureauWardrobeOpen(true)}
             />
           </Suspense>
         )}

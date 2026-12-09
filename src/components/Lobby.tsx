@@ -17,20 +17,26 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  BUREAU_MAX_PLAYERS,
+  BUREAU_MIN_PLAYERS,
   CHAT_MESSAGE_MAX_LENGTH,
   SKETCH_MAX_PLAYERS,
   SKETCH_MIN_PLAYERS,
   TRACK_MAX_PLAYERS,
   TRACK_MIN_PLAYERS,
 } from '../shared/constants.ts';
-import type {
-  CustomWordsMode,
-  RoomSnapshot,
-  SketchMode,
-  SketchRules,
-  StudioGameId,
-  TrackMultiplayerMode,
-  TrackRules,
+import {
+  type BureauRoleAssignmentMode,
+  type BureauRules,
+  type BureauVoiceMode,
+  type CustomWordsMode,
+  DEFAULT_BUREAU_RULES,
+  type RoomSnapshot,
+  type SketchMode,
+  type SketchRules,
+  type StudioGameId,
+  type TrackMultiplayerMode,
+  type TrackRules,
 } from '../shared/protocol.ts';
 import { TrackCarousel } from './TrackCarousel.tsx';
 import { triggerHaptic } from '../services/haptics.ts';
@@ -63,6 +69,7 @@ export interface LobbyProps {
   readonly onUpdateRules: (rules: {
     sketchRules?: Partial<SketchRules>;
     trackRules?: Partial<TrackRules>;
+    bureauRules?: Partial<BureauRules>;
   }) => void;
   readonly onStartOrCancelCountdown: (action: 'start' | 'cancel') => void;
   readonly onModeratePlayer: (
@@ -72,6 +79,7 @@ export interface LobbyProps {
   readonly onSendChat: (text: string) => void;
   readonly onOpenGarage?: () => void;
   readonly onOpenTrackEditor?: () => void;
+  readonly onOpenBureauWardrobe?: () => void;
 }
 
 export const Lobby: React.FC<LobbyProps> = ({
@@ -88,6 +96,7 @@ export const Lobby: React.FC<LobbyProps> = ({
   onSendChat,
   onOpenGarage,
   onOpenTrackEditor,
+  onOpenBureauWardrobe,
 }) => {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -215,10 +224,13 @@ export const Lobby: React.FC<LobbyProps> = ({
   };
 
   const connectedPlayersCount = room.players.filter((p) => p.connected).length;
+  const bureauRules = room.bureauRules ?? DEFAULT_BUREAU_RULES;
   const maxCap =
     room.selectedGame === 'sketch'
       ? room.sketchRules.maxPlayers
-      : room.trackRules.maxPlayers;
+      : room.selectedGame === 'bureau'
+        ? bureauRules.maxPlayers
+        : room.trackRules.maxPlayers;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -331,7 +343,9 @@ export const Lobby: React.FC<LobbyProps> = ({
               ? 'Guests can initiate a 20-second majority votekick if needed.'
               : room.selectedGame === 'track'
                 ? 'Track supports solo (1P) or multiplayer (up to 8P) starts.'
-                : 'Sketch requires at least 2 connected players (up to 12P).'
+                : room.selectedGame === 'bureau'
+                  ? 'Bureau 13 supports 1–8 detectives (1–3P unlocks shared tools automatically).'
+                  : 'Sketch requires at least 2 connected players (up to 12P).'
           }
         >
           {room.players.map((player) => {
@@ -570,7 +584,12 @@ export const Lobby: React.FC<LobbyProps> = ({
           <section className="rounded-[22px] bg-[var(--studio-surface)] border border-[var(--studio-hairline)] p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <div className="text-xs font-medium text-[#34C759]">
-                Match Live · {room.selectedGame === 'sketch' ? 'Sketch Studio' : 'Track Architecture'}
+                Match Live ·{' '}
+                {room.selectedGame === 'sketch'
+                  ? 'Sketch Studio'
+                  : room.selectedGame === 'bureau'
+                    ? 'Bureau 13 · Case 01'
+                    : 'Track Architecture'}
               </div>
               <h2 className="text-xl font-semibold tracking-[-0.03em] text-[var(--studio-ink)] mt-0.5">
                 {selfPlayer?.isSpectator
@@ -580,7 +599,9 @@ export const Lobby: React.FC<LobbyProps> = ({
               <p className="text-xs sm:text-sm text-[var(--studio-ink-2)] mt-1">
                 {room.selectedGame === 'sketch'
                   ? `Playing ${room.sketchRules.mode} mode (${room.sketchRules.rounds} rounds, ${room.sketchRules.drawTimeSec}s draw time).`
-                  : `Racing ${room.trackRules.mode} on ${room.trackRules.trackId} (${room.trackRules.laps} laps).`}
+                  : room.selectedGame === 'bureau'
+                    ? `Investigating Case 01 (${bureauRules.sessionMinutes} min night clock · 04:10 AM deadline).`
+                    : `Racing ${room.trackRules.mode} on ${room.trackRules.trackId} (${room.trackRules.laps} laps).`}
               </p>
             </div>
             {isHost ? (
@@ -604,7 +625,7 @@ export const Lobby: React.FC<LobbyProps> = ({
         >
           <GroupedRow
             label="Selected Game"
-            description="Track supports 1–8 players. Sketch supports 2–12 players."
+            description="Track (1–8P), Bureau 13 (1–8P), or Sketch (2–12P)."
             right={
               <SegmentedControl<StudioGameId>
                 ariaLabel="Selected game"
@@ -617,6 +638,12 @@ export const Lobby: React.FC<LobbyProps> = ({
                       !isHost || room.players.length > TRACK_MAX_PLAYERS,
                   },
                   {
+                    value: 'bureau',
+                    label: 'Bureau 13 (1–8P)',
+                    disabled:
+                      !isHost || room.players.length > BUREAU_MAX_PLAYERS,
+                  },
+                  {
                     value: 'sketch',
                     label: 'Sketch (2–12P)',
                     disabled: !isHost,
@@ -627,6 +654,25 @@ export const Lobby: React.FC<LobbyProps> = ({
               />
             }
           />
+          {onOpenBureauWardrobe && room.selectedGame === 'bureau' ? (
+            <GroupedRow
+              label="Detective 3D Wardrobe"
+              description="Customize your 3D detective outfit, hairstyle, role badge, and forensic hand instrument. Syncs live to all room peers."
+              right={
+                <Button
+                  variant="tinted"
+                  size="sm"
+                  onClick={() => {
+                    soundFx.playUiClick();
+                    onOpenBureauWardrobe();
+                  }}
+                >
+                  <Palette className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Customize Detective</span>
+                </Button>
+              }
+            />
+          ) : null}
 
           {room.selectedGame === 'sketch' ? (
             <>
@@ -761,6 +807,104 @@ export const Lobby: React.FC<LobbyProps> = ({
                   </div>
                 </div>
               ) : null}
+            </>
+          ) : room.selectedGame === 'bureau' ? (
+            <>
+              <GroupedRow
+                label="Case Timer (04:10 AM)"
+                description="Real-time countdown until the 04:10 AM Express exposes Case 01. Field travel deducts 12–18 in-game minutes."
+                right={
+                  <SegmentedControl<'25' | '35' | '45'>
+                    ariaLabel="Bureau 13 case timer minutes"
+                    size="sm"
+                    options={[
+                      { value: '25', label: '25 Min', disabled: !isHost },
+                      { value: '35', label: '35 Min', disabled: !isHost },
+                      { value: '45', label: '45 Min', disabled: !isHost },
+                    ]}
+                    value={String(bureauRules.sessionMinutes) as '25' | '35' | '45'}
+                    onChange={(val) =>
+                      onUpdateRules({
+                        bureauRules: {
+                          sessionMinutes:
+                            val === '25' ? 25 : val === '45' ? 45 : 35,
+                        },
+                      })
+                    }
+                  />
+                }
+              />
+
+              <GroupedRow
+                label="Voice Mode"
+                description="Spatial + Radio switches cross-location teammates to VHF Dispatch CH 13; Always Room keeps full-band voice."
+                right={
+                  <SegmentedControl<BureauVoiceMode>
+                    ariaLabel="Bureau 13 voice routing mode"
+                    size="sm"
+                    options={[
+                      {
+                        value: 'spatial_radio',
+                        label: 'Spatial + Radio',
+                        disabled: !isHost,
+                      },
+                      {
+                        value: 'always_room',
+                        label: 'Always Room',
+                        disabled: !isHost,
+                      },
+                    ]}
+                    value={bureauRules.voiceMode ?? 'spatial_radio'}
+                    onChange={(voiceMode) =>
+                      onUpdateRules({ bureauRules: { voiceMode } })
+                    }
+                  />
+                }
+              />
+
+              <GroupedRow
+                label="Role Assignment"
+                description="Auto assigns Lead, Darkroom, Audio, Archivist, and Field Scouts; Manual lets detectives pick inside Suite."
+                right={
+                  <SegmentedControl<BureauRoleAssignmentMode>
+                    ariaLabel="Bureau 13 role assignment mode"
+                    size="sm"
+                    options={[
+                      { value: 'auto', label: 'Auto', disabled: !isHost },
+                      { value: 'manual', label: 'Manual', disabled: !isHost },
+                    ]}
+                    value={bureauRules.roleAssignment ?? 'auto'}
+                    onChange={(roleAssignment) =>
+                      onUpdateRules({ bureauRules: { roleAssignment } })
+                    }
+                  />
+                }
+              />
+
+              <div className="px-5 py-3.5">
+                <Slider
+                  label="Max Detectives"
+                  value={bureauRules.maxPlayers}
+                  min={Math.max(BUREAU_MIN_PLAYERS, room.players.length)}
+                  max={BUREAU_MAX_PLAYERS}
+                  disabled={!isHost}
+                  onChange={(maxPlayers) =>
+                    onUpdateRules({ bureauRules: { maxPlayers } })
+                  }
+                />
+              </div>
+
+              <GroupedRow
+                label="Squad Tool Access"
+                description="Small squads (1–3P) unlock Darkroom and Audio Deck for everyone; 4–8P enforces specialist roles."
+                right={
+                  <span className="text-xs font-mono text-[var(--studio-ink-2)] tabular-nums">
+                    {connectedPlayersCount <= 3
+                      ? 'Shared Tools Unlocked'
+                      : 'Specialist Squad'}
+                  </span>
+                }
+              />
             </>
           ) : (
             <>
@@ -978,6 +1122,18 @@ export const Lobby: React.FC<LobbyProps> = ({
                   {connectedPlayersCount < 2
                     ? 'Need 2+ Players for Sketch'
                     : `Start Sketch (${connectedPlayersCount}P)`}
+                </span>
+              </Button>
+            ) : room.selectedGame === 'bureau' ? (
+              <Button
+                variant="filled"
+                size="lg"
+                disabled={connectedPlayersCount < 1}
+                onClick={() => onStartOrCancelCountdown('start')}
+              >
+                <Play className="w-4 h-4" strokeWidth={1.75} />
+                <span>
+                  Start Bureau 13 ({connectedPlayersCount}P)
                 </span>
               </Button>
             ) : (

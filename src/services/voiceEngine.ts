@@ -21,10 +21,15 @@ export type VoiceConnectionState =
   | 'permission-denied'
   | 'disabled-capacity';
 
+export type PeerVoiceRoutingMode = 'standard' | 'spatial' | 'radio';
+
+export type BureauVoiceBannerMode = 'standard' | 'spatial' | 'dispatch_radio';
+
 export interface PeerVoiceSettings {
   volume: number; // 0..100
   muted: boolean;
   speaking: boolean;
+  routingMode?: PeerVoiceRoutingMode;
 }
 
 export interface VoiceEngineSnapshot {
@@ -35,6 +40,8 @@ export interface VoiceEngineSnapshot {
   readonly waveformBars: readonly [number, number, number, number];
   readonly peers: Readonly<Record<string, PeerVoiceSettings>>;
   readonly errorDetail: string | null;
+  readonly bureauVoiceMode: BureauVoiceBannerMode;
+  readonly bureauChannelLabel: string | null;
 }
 
 interface PeerConnectionEntry {
@@ -42,6 +49,11 @@ interface PeerConnectionEntry {
   audioEl: HTMLAudioElement | null;
   gainNode: GainNode | null;
   sourceNode: MediaStreamAudioSourceNode | null;
+  pannerNode: PannerNode | null;
+  radioBandpassNode: BiquadFilterNode | null;
+  radioShaperNode: WaveShaperNode | null;
+  routingMode: PeerVoiceRoutingMode;
+  lastPosition: [number, number, number];
 }
 
 type VoiceSnapshotListener = (snap: VoiceEngineSnapshot) => void;
@@ -71,6 +83,13 @@ export class StudioVoiceEngine {
 
   private readonly peerEntries = new Map<string, PeerConnectionEntry>();
   private readonly peerSettings = new Map<string, PeerVoiceSettings>();
+  private readonly desiredPeerRouting = new Map<
+    string,
+    { mode: PeerVoiceRoutingMode; pos: [number, number, number] }
+  >();
+  private bureauVoiceMode: BureauVoiceBannerMode = 'standard';
+  private bureauChannelLabel: string | null = null;
+  private radioSoftClipCurve: Float32Array<ArrayBuffer> | null = null;
 
   constructor(wsClient: StudioWsClient) {
     this.wsClient = wsClient;
@@ -100,6 +119,8 @@ export class StudioVoiceEngine {
       waveformBars: this.waveformBars,
       peers: peersObj,
       errorDetail: this.errorDetail,
+      bureauVoiceMode: this.bureauVoiceMode,
+      bureauChannelLabel: this.bureauChannelLabel,
     };
   }
 
@@ -370,6 +391,210 @@ export class StudioVoiceEngine {
     }
   }
 
+  private getRadioSoftClipCurve(): Float32Array<ArrayBuffer> {
+    if (this.radioSoftClipCurve) return this.radioSoftClipCurve;
+    const samples = 256;
+    const curve = new Float32Array(new ArrayBuffer(samples * 4));
+    const drive = 2.6;
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = Math.tanh(x * drive) / Math.tanh(drive);
+    }
+    this.radioSoftClipCurve = curve;
+    return curve;
+  }
+
+  private playSquelchPulse(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 0.065));
+      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin((i / len) * Math.PI);
+        data[i] = (Math.random() * 2 - 1) * env * 0.18;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1450;
+      bp.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      noise.connect(bp);
+      bp.connect(gain);
+      gain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.07);
+    } catch {
+      // Ignore in headless contexts
+    }
+  }
+
+  private reconnectPeerAudioGraph(
+    peerId: string,
+    entry: PeerConnectionEntry,
+    mode: PeerVoiceRoutingMode
+  ): void {
+    const ctx = this.audioCtx;
+    if (!ctx || !entry.sourceNode || !entry.gainNode) {
+      entry.routingMode = mode;
+      return;
+    }
+
+    try {
+      entry.sourceNode.disconnect();
+      entry.pannerNode?.disconnect();
+      entry.radioBandpassNode?.disconnect();
+      entry.radioShaperNode?.disconnect();
+
+      if (mode === 'spatial') {
+        if (!entry.pannerNode) {
+          const panner = ctx.createPanner();
+          panner.panningModel = 'HRTF';
+          panner.distanceModel = 'inverse';
+          panner.refDistance = 1.4;
+          panner.maxDistance = 26;
+          panner.rolloffFactor = 1.35;
+          entry.pannerNode = panner;
+        }
+        entry.sourceNode.connect(entry.pannerNode);
+        entry.pannerNode.connect(entry.gainNode);
+      } else if (mode === 'radio') {
+        if (!entry.radioBandpassNode) {
+          // VHF Walkie-Talkie bandpass covering ~300Hz–2800Hz (geometric center ~916Hz, Q=0.55)
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1150;
+          bp.Q.value = 0.85;
+          entry.radioBandpassNode = bp;
+        }
+        if (!entry.radioShaperNode) {
+          const shaper = ctx.createWaveShaper();
+          shaper.curve = this.getRadioSoftClipCurve();
+          shaper.oversample = '2x';
+          entry.radioShaperNode = shaper;
+        }
+        entry.sourceNode.connect(entry.radioBandpassNode);
+        entry.radioBandpassNode.connect(entry.radioShaperNode);
+        entry.radioShaperNode.connect(entry.gainNode);
+      } else {
+        entry.sourceNode.connect(entry.gainNode);
+      }
+
+      if (entry.routingMode !== mode && mode === 'radio') {
+        this.playSquelchPulse();
+      }
+      entry.routingMode = mode;
+    } catch {
+      entry.routingMode = mode;
+    }
+  }
+
+  public setListenerTransform(
+    pos: readonly [number, number, number],
+    yawRad: number,
+    pitchRad: number
+  ): void {
+    const ctx = this.audioCtx;
+    if (!ctx || !ctx.listener) return;
+    const now = ctx.currentTime;
+    const listener = ctx.listener;
+    const cosPitch = Math.cos(pitchRad);
+    const fwdX = -Math.sin(yawRad) * cosPitch;
+    const fwdY = Math.sin(pitchRad);
+    const fwdZ = -Math.cos(yawRad) * cosPitch;
+
+    try {
+      if (listener.positionX) {
+        listener.positionX.setTargetAtTime(pos[0], now, 0.03);
+        listener.positionY.setTargetAtTime(pos[1], now, 0.03);
+        listener.positionZ.setTargetAtTime(pos[2], now, 0.03);
+        listener.forwardX.setTargetAtTime(fwdX, now, 0.03);
+        listener.forwardY.setTargetAtTime(fwdY, now, 0.03);
+        listener.forwardZ.setTargetAtTime(fwdZ, now, 0.03);
+        listener.upX.setTargetAtTime(0, now, 0.03);
+        listener.upY.setTargetAtTime(1, now, 0.03);
+        listener.upZ.setTargetAtTime(0, now, 0.03);
+      }
+    } catch {
+      // Ignore listener API differences
+    }
+  }
+
+  public setPeerRouting(
+    peerId: string,
+    mode: PeerVoiceRoutingMode,
+    pos: readonly [number, number, number] = [0, 1.5, 0]
+  ): void {
+    this.desiredPeerRouting.set(peerId, {
+      mode,
+      pos: [pos[0], pos[1], pos[2]],
+    });
+
+    const settings = this.peerSettings.get(peerId);
+    if (settings && settings.routingMode !== mode) {
+      settings.routingMode = mode;
+    }
+
+    const entry = this.peerEntries.get(peerId);
+    if (!entry) return;
+
+    if (entry.routingMode !== mode) {
+      this.reconnectPeerAudioGraph(peerId, entry, mode);
+    }
+
+    entry.lastPosition = [pos[0], pos[1], pos[2]];
+    if (mode === 'spatial' && entry.pannerNode && this.audioCtx) {
+      const now = this.audioCtx.currentTime;
+      try {
+        if (entry.pannerNode.positionX) {
+          entry.pannerNode.positionX.setTargetAtTime(pos[0], now, 0.04);
+          entry.pannerNode.positionY.setTargetAtTime(pos[1], now, 0.04);
+          entry.pannerNode.positionZ.setTargetAtTime(pos[2], now, 0.04);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  public setBureauVoiceBanner(
+    mode: BureauVoiceBannerMode,
+    channelLabel: string | null = mode === 'dispatch_radio'
+      ? 'BUREAU DISPATCH · CH 13'
+      : mode === 'spatial'
+        ? 'SPATIAL · HRTF'
+        : null
+  ): void {
+    if (
+      this.bureauVoiceMode === mode &&
+      this.bureauChannelLabel === channelLabel
+    ) {
+      return;
+    }
+    this.bureauVoiceMode = mode;
+    this.bureauChannelLabel = channelLabel;
+    this.emit();
+  }
+
+  public clearBureauVoiceRouting(): void {
+    this.desiredPeerRouting.clear();
+    for (const [peerId, entry] of this.peerEntries.entries()) {
+      if (entry.routingMode !== 'standard') {
+        this.reconnectPeerAudioGraph(peerId, entry, 'standard');
+      }
+    }
+    for (const settings of this.peerSettings.values()) {
+      settings.routingMode = 'standard';
+    }
+    this.setBureauVoiceBanner('standard', null);
+  }
+
   private getOrCreatePeerConnection(peerId: string): PeerConnectionEntry {
     const existing = this.peerEntries.get(peerId);
     if (existing) return existing;
@@ -392,11 +617,17 @@ export class StudioVoiceEngine {
       }
     }
 
+    const desired = this.desiredPeerRouting.get(peerId);
     const entry: PeerConnectionEntry = {
       pc,
       audioEl: null,
       gainNode: null,
       sourceNode: null,
+      pannerNode: null,
+      radioBandpassNode: null,
+      radioShaperNode: null,
+      routingMode: 'standard',
+      lastPosition: desired ? [...desired.pos] : [0, 1.5, 0],
     };
 
     pc.onicecandidate = (ev) => {
@@ -426,10 +657,11 @@ export class StudioVoiceEngine {
         try {
           const srcNode = this.audioCtx.createMediaStreamSource(stream);
           const gainNode = this.audioCtx.createGain();
-          srcNode.connect(gainNode);
           gainNode.connect(this.audioCtx.destination);
           entry.sourceNode = srcNode;
           entry.gainNode = gainNode;
+          const targetMode = this.desiredPeerRouting.get(peerId)?.mode ?? 'standard';
+          this.reconnectPeerAudioGraph(peerId, entry, targetMode);
           // Mute raw audio element output when routed through Web Audio GainNode
           audio.muted = true;
         } catch {
@@ -473,8 +705,13 @@ export class StudioVoiceEngine {
         muted: false,
         speaking: false,
       };
+      const prevSpeaking = existing.speaking;
       existing.speaking = Boolean(msg.speaking);
       this.peerSettings.set(peerId, existing);
+      const entry = this.peerEntries.get(peerId);
+      if (entry && entry.routingMode === 'radio' && prevSpeaking !== existing.speaking) {
+        this.playSquelchPulse();
+      }
       this.emit();
       return;
     }
@@ -548,6 +785,9 @@ export class StudioVoiceEngine {
     if (!entry) return;
     try {
       entry.sourceNode?.disconnect();
+      entry.pannerNode?.disconnect();
+      entry.radioBandpassNode?.disconnect();
+      entry.radioShaperNode?.disconnect();
       entry.gainNode?.disconnect();
       if (entry.audioEl) {
         entry.audioEl.pause();

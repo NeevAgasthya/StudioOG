@@ -55,6 +55,12 @@ export default defineConfig(() => {
             if (id.includes('node_modules/pako/')) {
               return 'vendor-pako';
             }
+            if (id.includes('node_modules/zod/')) {
+              return 'vendor-zod';
+            }
+            if (id.includes('src/data/tracks/')) {
+              return 'track-data';
+            }
             return undefined;
           },
         },

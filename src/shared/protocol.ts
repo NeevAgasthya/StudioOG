@@ -11,6 +11,8 @@ import {
   PROTOCOL_VERSION,
   QUAT_MAX_SQUARED_NORM,
   QUAT_SMALLEST_THREE_SCALE,
+  BUREAU_MAX_PLAYERS,
+  BUREAU_MIN_PLAYERS,
   SKETCH_MAX_PLAYERS,
   SKETCH_MIN_PLAYERS,
   TRACK_MAX_PLAYERS,
@@ -49,7 +51,94 @@ export const ProtocolErrorCodeSchema = z.enum([
 export type ProtocolErrorCode = z.infer<typeof ProtocolErrorCodeSchema>;
 
 /**
- * Avatar & Game Rules Schemas (P1).
+ * Bureau 13 Phase 2 — Stylized Detective Wardrobe Schemas.
+ */
+export const DetectiveHairstyleSchema = z.enum([
+  'swept_classic',
+  'curly_volume',
+  'short_fade',
+  'messy_detective',
+  'shoulder_bob',
+  'bun_ponytail',
+]);
+export type DetectiveHairstyle = z.infer<typeof DetectiveHairstyleSchema>;
+
+export const DetectiveOutfitSchema = z.enum([
+  'trench_coat',
+  'suspenders_shirt',
+  'corduroy_blazer',
+  'deccan_field_jacket',
+]);
+export type DetectiveOutfit = z.infer<typeof DetectiveOutfitSchema>;
+
+export const DetectiveOutfitColorSchema = z.enum([
+  'charcoal',
+  'camel',
+  'olive',
+  'oxblood',
+  'navy',
+  'slate',
+]);
+export type DetectiveOutfitColor = z.infer<typeof DetectiveOutfitColorSchema>;
+
+export const DetectiveAccessorySchema = z.enum([
+  'none',
+  'tortoiseshell_glasses',
+  'classic_aviators',
+  'vintage_fedora',
+  'newsboy_cap',
+  'press_scarf',
+  'brass_wristwatch',
+]);
+export type DetectiveAccessory = z.infer<typeof DetectiveAccessorySchema>;
+
+export const DetectiveRoleBadgeSchema = z.enum([
+  'lead_investigator',
+  'darkroom_tech',
+  'audio_analyst',
+  'archivist',
+  'field_scout',
+]);
+export type DetectiveRoleBadge = z.infer<typeof DetectiveRoleBadgeSchema>;
+
+export const DetectiveHeldToolSchema = z.enum([
+  'flashlight',
+  'slr_camera',
+  'magnifying_loupe',
+  'walkie_talkie',
+]);
+export type DetectiveHeldTool = z.infer<typeof DetectiveHeldToolSchema>;
+
+export const DetectiveWardrobeConfigSchema = z
+  .object({
+    skinToneIdx: z.number().int().min(0).max(5),
+    hairstyle: DetectiveHairstyleSchema,
+    hairColorIdx: z.number().int().min(0).max(4),
+    outfit: DetectiveOutfitSchema,
+    outfitColor: DetectiveOutfitColorSchema,
+    accessory: DetectiveAccessorySchema,
+    roleBadge: DetectiveRoleBadgeSchema,
+    heldTool: DetectiveHeldToolSchema.optional(),
+  })
+  .strict();
+
+export type DetectiveWardrobeConfig = z.infer<
+  typeof DetectiveWardrobeConfigSchema
+>;
+
+export const DEFAULT_DETECTIVE_WARDROBE_CONFIG: DetectiveWardrobeConfig = {
+  skinToneIdx: 0,
+  hairstyle: 'swept_classic',
+  hairColorIdx: 0,
+  outfit: 'trench_coat',
+  outfitColor: 'camel',
+  accessory: 'vintage_fedora',
+  roleBadge: 'lead_investigator',
+  heldTool: 'flashlight',
+};
+
+/**
+ * Avatar & Game Rules Schemas (P1 + Bureau 13 Phase 2).
  */
 export const AvatarConfigSchema = z
   .object({
@@ -61,13 +150,91 @@ export const AvatarConfigSchema = z
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/)
       .optional(),
+    detective: DetectiveWardrobeConfigSchema.optional(),
   })
   .strict();
 
 export type AvatarConfig = z.infer<typeof AvatarConfigSchema>;
 
-export const StudioGameIdSchema = z.enum(['sketch', 'track']);
+export const StudioGameIdSchema = z.enum(['sketch', 'track', 'bureau']);
 export type StudioGameId = z.infer<typeof StudioGameIdSchema>;
+
+/**
+ * Bureau 13 Phase 6 — Shared Enums, Rules & Authoritative State Schemas.
+ */
+export const BureauLocationIdSchema = z.enum([
+  'bureau_hq',
+  'signal_cabin_4',
+  'mortuary_annex',
+  'quarters_14b',
+  'parcel_godown',
+]);
+export type BureauLocationIdProtocol = z.infer<typeof BureauLocationIdSchema>;
+
+export const BureauRoleSchema = z.enum([
+  'LEAD_INVESTIGATOR',
+  'DARKROOM_TECH',
+  'AUDIO_ANALYST',
+  'ARCHIVIST',
+  'FIELD_SCOUT',
+]);
+export type BureauRole = z.infer<typeof BureauRoleSchema>;
+
+export const BureauPhaseSchema = z.enum([
+  'LOBBY',
+  'MINUTE_ZERO',
+  'ACT_1',
+  'ACT_2',
+  'ACT_3_CLIMAX',
+  'ENDING_SOLVED',
+  'ENDING_UNSOLVED',
+]);
+export type BureauPhase = z.infer<typeof BureauPhaseSchema>;
+
+export const BureauEvidenceCategorySchema = z.enum([
+  'photo',
+  'dossier',
+  'audio',
+  'registry',
+  'darkroom',
+]);
+export type BureauEvidenceCategory = z.infer<typeof BureauEvidenceCategorySchema>;
+
+export const BureauVoiceModeSchema = z.enum(['spatial_radio', 'always_room']);
+export type BureauVoiceMode = z.infer<typeof BureauVoiceModeSchema>;
+
+export const BureauRoleAssignmentModeSchema = z.enum(['auto', 'manual']);
+export type BureauRoleAssignmentMode = z.infer<
+  typeof BureauRoleAssignmentModeSchema
+>;
+
+export const BureauRulesSchema = z
+  .object({
+    sessionMinutes: z.union([z.literal(25), z.literal(35), z.literal(45)]),
+    maxPlayers: z.number().int().min(BUREAU_MIN_PLAYERS).max(BUREAU_MAX_PLAYERS),
+    voiceMode: BureauVoiceModeSchema.optional(),
+    roleAssignment: BureauRoleAssignmentModeSchema.optional(),
+  })
+  .strict();
+export type BureauRules = z.infer<typeof BureauRulesSchema>;
+
+export const DEFAULT_BUREAU_RULES: BureauRules = {
+  sessionMinutes: 35,
+  maxPlayers: 8,
+  voiceMode: 'spatial_radio',
+  roleAssignment: 'auto',
+};
+
+export const BureauAccusationPinsSchema = z
+  .object({
+    KILLER: z.string().min(1).max(48),
+    LOCKER_7: z.string().min(1).max(48),
+    CRASH_TIME: z.string().min(1).max(48),
+    FIFTH_CONSPIRATOR: z.string().min(1).max(48),
+    KILLER_LOCATION: z.string().min(1).max(48),
+  })
+  .strict();
+export type BureauAccusationPins = z.infer<typeof BureauAccusationPinsSchema>;
 
 export const SketchModeSchema = z.enum([
   'CLASSIC',
@@ -227,6 +394,7 @@ export const LobbyRulesMessageSchema = z
     t: z.literal('lobby:rules'),
     sketchRules: SketchRulesSchema.partial().optional(),
     trackRules: TrackRulesSchema.partial().optional(),
+    bureauRules: BureauRulesSchema.partial().optional(),
   })
   .strict();
 
@@ -388,6 +556,116 @@ export const TrackEventClientMessageSchema = z
   })
   .strict();
 
+export const BureauRoleSelectClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:role_select'),
+    role: BureauRoleSchema,
+  })
+  .strict();
+
+export const BureauAvatarUpdateClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:avatar_update'),
+    wardrobe: DetectiveWardrobeConfigSchema,
+  })
+  .strict();
+
+export const BureauTravelClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:travel'),
+    locationId: BureauLocationIdSchema,
+  })
+  .strict();
+
+export const BureauInteractClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:interact'),
+    propId: z.string().min(1).max(64),
+    action: z
+      .enum([
+        'inspect',
+        'discover_clue',
+        'unlock_roll_09',
+        'pratap_confessed',
+        'roll09_inverted',
+        'spend_rupees',
+        'open_locker_07',
+        'trigger_scare',
+        'defuse_rig',
+      ])
+      .optional(),
+    clueId: z.string().min(1).max(64).optional(),
+    clueTitle: z.string().min(1).max(96).optional(),
+    clueSubtitle: z.string().min(1).max(96).optional(),
+    clueCategory: BureauEvidenceCategorySchema.optional(),
+    backNote: z.string().max(240).optional(),
+    rupeeCost: z.number().int().min(0).max(2000).optional(),
+  })
+  .strict();
+
+export const BureauCorkboardPinClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:corkboard_pin'),
+    pinId: z.string().min(1).max(64),
+    title: z.string().min(1).max(96).optional(),
+    subtitle: z.string().min(1).max(96).optional(),
+    category: BureauEvidenceCategorySchema.optional(),
+    backNote: z.string().max(240).optional(),
+    u: z.number().finite().min(0.05).max(0.95),
+    vCoord: z.number().finite().min(0.08).max(0.92),
+  })
+  .strict();
+
+export const BureauCorkboardLinkClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:corkboard_link'),
+    action: z.enum(['add', 'remove']),
+    linkId: z.string().min(1).max(64).optional(),
+    fromPinId: z.string().min(1).max(64),
+    toPinId: z.string().min(1).max(64),
+    tag: z.string().min(1).max(48).optional(),
+  })
+  .strict();
+
+export const BureauPhoneCallClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:phone_call'),
+    action: z.enum(['answer_line_2', 'dial_number']),
+    dialedNumber: z.string().min(1).max(24).optional(),
+  })
+  .strict();
+
+export const BureauFinalAccuseClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:final_accuse'),
+    pins: BureauAccusationPinsSchema,
+  })
+  .strict();
+
+export const BureauTransformClientMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:transform'),
+    x: z.number().finite().min(-120).max(120),
+    y: z.number().finite().min(-15).max(40),
+    z: z.number().finite().min(-120).max(120),
+    yaw: z.number().finite().min(-25).max(25),
+    pitch: z.number().finite().min(-2).max(2),
+    crouch: z.boolean(),
+    flashlightOn: z.boolean(),
+    heldTool: DetectiveHeldToolSchema,
+    locationId: BureauLocationIdSchema,
+  })
+  .strict();
+
 export const ClientMessageSchema = z.discriminatedUnion('t', [
   SessionHelloMessageSchema,
   ProfileUpdateMessageSchema,
@@ -404,6 +682,15 @@ export const ClientMessageSchema = z.discriminatedUnion('t', [
   ChatSendMessageSchema,
   SketchOpsClientMessageSchema,
   TrackEventClientMessageSchema,
+  BureauRoleSelectClientMessageSchema,
+  BureauAvatarUpdateClientMessageSchema,
+  BureauTravelClientMessageSchema,
+  BureauInteractClientMessageSchema,
+  BureauCorkboardPinClientMessageSchema,
+  BureauCorkboardLinkClientMessageSchema,
+  BureauPhoneCallClientMessageSchema,
+  BureauFinalAccuseClientMessageSchema,
+  BureauTransformClientMessageSchema,
   SysPingMessageSchema,
 ]);
 
@@ -422,6 +709,43 @@ export type VoiceSignalMessage = z.infer<typeof VoiceSignalMessageSchema>;
 export type ChatSendMessage = z.infer<typeof ChatSendMessageSchema>;
 export type SketchOpsClientMessage = z.infer<typeof SketchOpsClientMessageSchema>;
 export type TrackEventClientMessage = z.infer<typeof TrackEventClientMessageSchema>;
+export type BureauRoleSelectClientMessage = z.infer<
+  typeof BureauRoleSelectClientMessageSchema
+>;
+export type BureauAvatarUpdateClientMessage = z.infer<
+  typeof BureauAvatarUpdateClientMessageSchema
+>;
+export type BureauTravelClientMessage = z.infer<
+  typeof BureauTravelClientMessageSchema
+>;
+export type BureauInteractClientMessage = z.infer<
+  typeof BureauInteractClientMessageSchema
+>;
+export type BureauCorkboardPinClientMessage = z.infer<
+  typeof BureauCorkboardPinClientMessageSchema
+>;
+export type BureauCorkboardLinkClientMessage = z.infer<
+  typeof BureauCorkboardLinkClientMessageSchema
+>;
+export type BureauPhoneCallClientMessage = z.infer<
+  typeof BureauPhoneCallClientMessageSchema
+>;
+export type BureauFinalAccuseClientMessage = z.infer<
+  typeof BureauFinalAccuseClientMessageSchema
+>;
+export type BureauTransformClientMessage = z.infer<
+  typeof BureauTransformClientMessageSchema
+>;
+export type BureauClientMessage =
+  | BureauRoleSelectClientMessage
+  | BureauAvatarUpdateClientMessage
+  | BureauTravelClientMessage
+  | BureauInteractClientMessage
+  | BureauCorkboardPinClientMessage
+  | BureauCorkboardLinkClientMessage
+  | BureauPhoneCallClientMessage
+  | BureauFinalAccuseClientMessage
+  | BureauTransformClientMessage;
 export type SysPingMessage = z.infer<typeof SysPingMessageSchema>;
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
@@ -487,6 +811,7 @@ export const RoomSnapshotSchema = z
     countdownEndsAtMs: z.number().nullable(),
     sketchRules: SketchRulesSchema,
     trackRules: TrackRulesSchema,
+    bureauRules: BureauRulesSchema.optional(),
     activeVotekicks: z.array(ActiveVotekickSchema),
     voiceLockedByCapacity: z.boolean(),
     players: z.array(PublicPlayerSchema),
@@ -677,6 +1002,130 @@ export const TrackRaceStateMessageSchema = z
   })
   .strict();
 
+export const BureauSyncedPinSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    subtitle: z.string(),
+    category: BureauEvidenceCategorySchema,
+    u: z.number(),
+    vCoord: z.number(),
+    backNote: z.string().optional(),
+    pinnedByPlayerId: z.string(),
+  })
+  .strict();
+export type BureauSyncedPin = z.infer<typeof BureauSyncedPinSchema>;
+
+export const BureauSyncedLinkSchema = z
+  .object({
+    id: z.string(),
+    fromPinId: z.string(),
+    toPinId: z.string(),
+    tag: z.string(),
+    linkedByPlayerId: z.string(),
+  })
+  .strict();
+export type BureauSyncedLink = z.infer<typeof BureauSyncedLinkSchema>;
+
+export const BureauPlayerPublicStateSchema = z
+  .object({
+    playerId: z.string(),
+    displayName: z.string(),
+    role: BureauRoleSchema,
+    locationId: BureauLocationIdSchema,
+    wardrobe: DetectiveWardrobeConfigSchema,
+    connected: z.boolean(),
+    returnVisitCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BureauPlayerPublicState = z.infer<
+  typeof BureauPlayerPublicStateSchema
+>;
+
+export const BureauEvidenceStateSchema = z
+  .object({
+    discoveredClueIds: z.array(z.string()),
+    pins: z.array(BureauSyncedPinSchema),
+    links: z.array(BureauSyncedLinkSchema),
+    roll09Unlocked: z.boolean(),
+    rupeesBalance: z.number().int().nonnegative(),
+    subbaRaoCallCount: z.number().int().nonnegative(),
+    mortuaryRegisterUnlocked: z.boolean(),
+    locker07Opened: z.boolean(),
+    rigDefused: z.boolean(),
+    boardSolved: z.boolean(),
+    accusationAttempts: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BureauEvidenceState = z.infer<typeof BureauEvidenceStateSchema>;
+
+export const BureauEndingVerdictSchema = z
+  .object({
+    solved: z.boolean(),
+    solvedCount: z.number().int().min(0).max(5),
+    totalSlots: z.number().int().min(1).max(5),
+    summary: z.string(),
+    revealedSolution: BureauAccusationPinsSchema.optional(),
+  })
+  .strict();
+export type BureauEndingVerdict = z.infer<typeof BureauEndingVerdictSchema>;
+
+export const BureauStateServerMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:state'),
+    matchSeq: z.number().int().nonnegative(),
+    phase: BureauPhaseSchema,
+    startedAtMs: z.number(),
+    deadlineEndsAt: z.number(),
+    sessionMinutes: z.union([z.literal(25), z.literal(35), z.literal(45)]),
+    inGameMinutesElapsed: z.number().nonnegative(),
+    sharedToolsUnlocked: z.boolean(),
+    players: z.array(BureauPlayerPublicStateSchema),
+    evidenceState: BureauEvidenceStateSchema,
+    endingVerdict: BureauEndingVerdictSchema.nullable(),
+  })
+  .strict();
+
+export const BureauTransformServerMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:transform'),
+    fromPlayerId: z.string(),
+    x: z.number(),
+    y: z.number(),
+    z: z.number(),
+    yaw: z.number(),
+    pitch: z.number(),
+    crouch: z.boolean(),
+    flashlightOn: z.boolean(),
+    heldTool: DetectiveHeldToolSchema,
+    locationId: BureauLocationIdSchema,
+    serverTimeMs: z.number(),
+  })
+  .strict();
+
+export const BureauEventServerMessageSchema = z
+  .object({
+    v: z.literal(PROTOCOL_VERSION),
+    t: z.literal('bureau:event'),
+    kind: z.enum([
+      'scare_silence',
+      'travel_notice',
+      'phone_bulletin',
+      'accuse_feedback',
+      'breaker_trip',
+    ]),
+    actorPlayerId: z.string().optional(),
+    locationId: BureauLocationIdSchema.optional(),
+    headline: z.string(),
+    detail: z.string(),
+    durationSec: z.number().positive().max(15).optional(),
+    solvedCount: z.number().int().min(0).max(5).optional(),
+    serverTimeMs: z.number(),
+  })
+  .strict();
+
 export const ServerMessageSchema = z.discriminatedUnion('t', [
   SessionWelcomeMessageSchema,
   RoomStateMessageSchema,
@@ -689,6 +1138,9 @@ export const ServerMessageSchema = z.discriminatedUnion('t', [
   SketchDrawerWordMessageSchema,
   SketchHintMessageSchema,
   TrackRaceStateMessageSchema,
+  BureauStateServerMessageSchema,
+  BureauTransformServerMessageSchema,
+  BureauEventServerMessageSchema,
   SysPongMessageSchema,
   SysErrorMessageSchema,
 ]);
@@ -710,6 +1162,15 @@ export type SketchDrawerWordMessage = z.infer<
 >;
 export type SketchHintMessage = z.infer<typeof SketchHintMessageSchema>;
 export type TrackRaceStateMessage = z.infer<typeof TrackRaceStateMessageSchema>;
+export type BureauStateServerMessage = z.infer<
+  typeof BureauStateServerMessageSchema
+>;
+export type BureauTransformServerMessage = z.infer<
+  typeof BureauTransformServerMessageSchema
+>;
+export type BureauEventServerMessage = z.infer<
+  typeof BureauEventServerMessageSchema
+>;
 export type SysPongMessage = z.infer<typeof SysPongMessageSchema>;
 export type SysErrorMessage = z.infer<typeof SysErrorMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

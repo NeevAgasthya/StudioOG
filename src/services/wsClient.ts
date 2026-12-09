@@ -6,6 +6,11 @@ import {
 } from '../shared/constants.ts';
 import {
   type AvatarConfig,
+  type BureauClientMessage,
+  type BureauEventServerMessage,
+  type BureauRules,
+  type BureauStateServerMessage,
+  type BureauTransformServerMessage,
   type ChatEntry,
   type ClientMessage,
   type ProtocolErrorCode,
@@ -62,12 +67,16 @@ export interface StudioClientSnapshot {
   readonly sketchWordChoices: readonly string[] | null;
   readonly sketchHint: { readonly text: string; readonly timestampMs: number } | null;
   readonly trackRaceState: TrackRaceStateMessage | null;
+  readonly bureauState: BureauStateServerMessage | null;
 }
 
 type Listener = (snapshot: StudioClientSnapshot) => void;
 type VoiceSignalListener = (msg: VoiceSignalServerMessage) => void;
 type BinaryCarFrameListener = (frame: CarTransformFrame) => void;
 type SketchOpsListener = (msg: SketchOpsServerMessage) => void;
+type BureauStateListener = (msg: BureauStateServerMessage) => void;
+type BureauTransformListener = (msg: BureauTransformServerMessage) => void;
+type BureauEventListener = (msg: BureauEventServerMessage) => void;
 
 export class StudioWsClient {
   private readonly identity: TabIdentityState;
@@ -76,6 +85,9 @@ export class StudioWsClient {
   private readonly voiceListeners = new Set<VoiceSignalListener>();
   private readonly carFrameListeners = new Set<BinaryCarFrameListener>();
   private readonly sketchOpsListeners = new Set<SketchOpsListener>();
+  private readonly bureauStateListeners = new Set<BureauStateListener>();
+  private readonly bureauTransformListeners = new Set<BureauTransformListener>();
+  private readonly bureauEventListeners = new Set<BureauEventListener>();
   private readonly beforeLeaveListeners = new Set<() => void>();
 
   private ws: WebSocket | null = null;
@@ -91,6 +103,7 @@ export class StudioWsClient {
   private sketchWordChoices: readonly string[] | null = null;
   private sketchHint: StudioClientSnapshot['sketchHint'] = null;
   private trackRaceState: TrackRaceStateMessage | null = null;
+  private bureauState: BureauStateServerMessage | null = null;
 
   private pingSeq = 1;
   private readonly pendingPings = new Map<number, number>();
@@ -138,6 +151,32 @@ export class StudioWsClient {
     };
   }
 
+  public subscribeBureauState(listener: BureauStateListener): () => void {
+    this.bureauStateListeners.add(listener);
+    if (this.bureauState) {
+      listener(this.bureauState);
+    }
+    return () => {
+      this.bureauStateListeners.delete(listener);
+    };
+  }
+
+  public subscribeBureauTransforms(
+    listener: BureauTransformListener
+  ): () => void {
+    this.bureauTransformListeners.add(listener);
+    return () => {
+      this.bureauTransformListeners.delete(listener);
+    };
+  }
+
+  public subscribeBureauEvents(listener: BureauEventListener): () => void {
+    this.bureauEventListeners.add(listener);
+    return () => {
+      this.bureauEventListeners.delete(listener);
+    };
+  }
+
   /**
    * Registers a synchronous callback executed BEFORE `room:leave` or
    * `lobby:start` ('cancel') is transmitted so high-frequency game loops
@@ -179,6 +218,7 @@ export class StudioWsClient {
       sketchWordChoices: this.sketchWordChoices,
       sketchHint: this.sketchHint,
       trackRaceState: this.trackRaceState,
+      bureauState: this.bureauState,
     };
   }
 
@@ -335,6 +375,9 @@ export class StudioWsClient {
         if (msg.room.phase !== 'IN_GAME' || msg.room.selectedGame !== 'track') {
           this.trackRaceState = null;
         }
+        if (msg.room.phase !== 'IN_GAME' || msg.room.selectedGame !== 'bureau') {
+          this.bureauState = null;
+        }
         this.syncUrlRoomParam(msg.room.roomCode);
         this.emit();
         return;
@@ -348,6 +391,7 @@ export class StudioWsClient {
         this.sketchDrawerWord = null;
         this.sketchHint = null;
         this.trackRaceState = null;
+        this.bureauState = null;
         this.identity.roomCode = null;
         persistActiveRoomCode(null);
         this.syncUrlRoomParam(null);
@@ -364,6 +408,7 @@ export class StudioWsClient {
         this.sketchDrawerWord = null;
         this.sketchHint = null;
         this.trackRaceState = null;
+        this.bureauState = null;
         this.identity.roomCode = null;
         persistActiveRoomCode(null);
         this.syncUrlRoomParam(null);
@@ -413,6 +458,29 @@ export class StudioWsClient {
       if (msg.t === 'track:race_state') {
         this.trackRaceState = msg;
         this.emit();
+        return;
+      }
+
+      if (msg.t === 'bureau:state') {
+        this.bureauState = msg;
+        for (const listener of this.bureauStateListeners) {
+          listener(msg);
+        }
+        this.emit();
+        return;
+      }
+
+      if (msg.t === 'bureau:transform') {
+        for (const listener of this.bureauTransformListeners) {
+          listener(msg);
+        }
+        return;
+      }
+
+      if (msg.t === 'bureau:event') {
+        for (const listener of this.bureauEventListeners) {
+          listener(msg);
+        }
         return;
       }
 
@@ -512,6 +580,11 @@ export class StudioWsClient {
         : this.identity.avatar.carPaintHex
           ? { carPaintHex: this.identity.avatar.carPaintHex }
           : {}),
+      ...(avatar.detective
+        ? { detective: avatar.detective }
+        : this.identity.avatar.detective
+          ? { detective: this.identity.avatar.detective }
+          : {}),
     };
     this.identity.displayName = displayName;
     this.identity.avatar = mergedAvatar;
@@ -531,6 +604,15 @@ export class StudioWsClient {
     this.updateProfile(this.identity.displayName, {
       ...this.identity.avatar,
       carPaintHex,
+    });
+  }
+
+  public updateDetectiveWardrobe(
+    detective: NonNullable<AvatarConfig['detective']>
+  ): void {
+    this.updateProfile(this.identity.displayName, {
+      ...this.identity.avatar,
+      detective,
     });
   }
 
@@ -629,6 +711,7 @@ export class StudioWsClient {
   public updateLobbyRules(rules: {
     sketchRules?: Partial<SketchRules>;
     trackRules?: Partial<TrackRules>;
+    bureauRules?: Partial<BureauRules>;
   }): void {
     this.sendRaw({
       v: PROTOCOL_VERSION,
@@ -706,6 +789,22 @@ export class StudioWsClient {
       t: 'track:event',
       ...payload,
     });
+  }
+
+  public sendBureauMessage(
+    payload: BureauClientMessage extends infer M
+      ? M extends BureauClientMessage
+        ? Omit<M, 'v'>
+        : never
+      : never
+  ): void {
+    if (this.leavingInGame || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      ...payload,
+    } as BureauClientMessage);
   }
 
   public sendCarTransformFrame(

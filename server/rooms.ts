@@ -18,8 +18,11 @@ import {
 import {
   type ActiveVotekick,
   type AvatarConfig,
+  type BureauClientMessage,
+  type BureauRules,
   type ChatEntry,
   decodeCarTransformFrame,
+  DEFAULT_BUREAU_RULES,
   DEFAULT_SKETCH_RULES,
   DEFAULT_TRACK_RULES,
   isU16Newer,
@@ -42,6 +45,7 @@ import {
   deduplicateDisplayName,
   generateRoomCode,
 } from '../src/shared/validators.ts';
+import { BureauRoomAdapter } from './bureau.ts';
 import {
   RoomGuessLockoutTracker,
   SlidingWindowLimiter,
@@ -320,6 +324,7 @@ export interface ManagedRoom {
   countdownTimer: ReturnType<typeof setTimeout> | null;
   sketchRules: SketchRules;
   trackRules: TrackRules;
+  bureauRules: BureauRules;
   readonly bannedPlayerIds: Set<string>;
   readonly votekicks: Map<string, InternalVotekick>;
   readonly seats: Map<string, RoomSeat>;
@@ -327,6 +332,7 @@ export interface ManagedRoom {
   readonly adapter: RoomAdapter;
   sketchSession: RoomSketchSession | null;
   trackSession: RoomTrackSession | null;
+  bureauSession: BureauRoomAdapter | null;
   emptyCleanupTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -442,7 +448,9 @@ export class RoomRegistry {
     const ruleCap =
       room.selectedGame === 'sketch'
         ? room.sketchRules.maxPlayers
-        : room.trackRules.maxPlayers;
+        : room.selectedGame === 'bureau'
+          ? room.bureauRules.maxPlayers
+          : room.trackRules.maxPlayers;
     return Math.min(this.maxPlayersPerRoom, ruleCap);
   }
 
@@ -562,6 +570,10 @@ export class RoomRegistry {
         ...DEFAULT_TRACK_RULES,
         maxPlayers: Math.min(this.maxPlayersPerRoom, DEFAULT_TRACK_RULES.maxPlayers),
       },
+      bureauRules: {
+        ...DEFAULT_BUREAU_RULES,
+        maxPlayers: Math.min(this.maxPlayersPerRoom, DEFAULT_BUREAU_RULES.maxPlayers),
+      },
       bannedPlayerIds: new Set<string>(),
       votekicks: new Map<string, InternalVotekick>(),
       seats: new Map([[session.playerId, hostSeat]]),
@@ -569,6 +581,7 @@ export class RoomRegistry {
       adapter: this.createAdapter(roomCode),
       sketchSession: null,
       trackSession: null,
+      bureauSession: null,
       emptyCleanupTimer: null,
     };
 
@@ -749,6 +762,9 @@ export class RoomRegistry {
       if (room.sketchSession && room.phase === 'IN_GAME') {
         room.sketchSession.syncSeat(existingSeat);
       }
+      if (room.bureauSession && room.phase === 'IN_GAME') {
+        room.bureauSession.syncSeat(existingSeat);
+      }
       return room;
     }
 
@@ -820,6 +836,9 @@ export class RoomRegistry {
     if (room.sketchSession && room.phase === 'IN_GAME') {
       room.sketchSession.syncSeat(newSeat);
     }
+    if (room.bureauSession && room.phase === 'IN_GAME') {
+      room.bureauSession.syncSeat(newSeat);
+    }
     return room;
   }
 
@@ -852,6 +871,7 @@ export class RoomRegistry {
 
     this.evictSeatFromRoom(room, session.playerId);
     room.sketchSession?.handlePlayerLeft(session.playerId);
+    room.bureauSession?.handlePlayerLeft(session.playerId, session.connId);
 
     this.sendJson(session.ws, {
       v: PROTOCOL_VERSION,
@@ -921,6 +941,16 @@ export class RoomRegistry {
       return;
     }
 
+    if (game === 'bureau' && room.seats.size > room.bureauRules.maxPlayers) {
+      this.sendError(
+        session,
+        'invalid_input',
+        `Bureau 13 supports at most ${room.bureauRules.maxPlayers} players (room currently has ${room.seats.size}).`,
+        'lobby:game'
+      );
+      return;
+    }
+
     room.selectedGame = game;
     if (room.phase === 'COUNTDOWN') {
       this.cancelStartCountdown(room);
@@ -974,6 +1004,25 @@ export class RoomRegistry {
       };
     }
 
+    if (msg.bureauRules) {
+      const nextMax =
+        msg.bureauRules.maxPlayers ?? room.bureauRules.maxPlayers;
+      if (nextMax < room.seats.size) {
+        this.sendError(
+          session,
+          'invalid_input',
+          `Cannot set max players below current room size (${room.seats.size}).`,
+          'lobby:rules'
+        );
+        return;
+      }
+      room.bureauRules = {
+        ...room.bureauRules,
+        ...msg.bureauRules,
+        maxPlayers: Math.min(this.maxPlayersPerRoom, nextMax),
+      };
+    }
+
     room.stateSeq += 1;
     this.broadcastRoomState(room);
   }
@@ -990,6 +1039,7 @@ export class RoomRegistry {
       this.cancelStartCountdown(room);
       this.stopSketchSession(room);
       this.stopTrackSession(room);
+      this.stopBureauSession(room);
       room.phase = 'LOBBY';
       if (wasInGame) {
         const leftAtMs = Date.now();
@@ -1009,7 +1059,7 @@ export class RoomRegistry {
     const connectedSeats = Array.from(room.seats.values()).filter(
       (s) => s.connected
     );
-    const minPlayersRequired = room.selectedGame === 'track' ? 1 : 2;
+    const minPlayersRequired = room.selectedGame === 'sketch' ? 2 : 1;
     if (connectedSeats.length < minPlayersRequired) {
       this.sendError(
         session,
@@ -1025,6 +1075,7 @@ export class RoomRegistry {
     this.cancelStartCountdown(room);
     this.stopSketchSession(room);
     this.stopTrackSession(room);
+    this.stopBureauSession(room);
     room.phase = 'COUNTDOWN';
     room.countdownEndsAtMs = Date.now() + this.countdownDurationMs;
 
@@ -1045,6 +1096,8 @@ export class RoomRegistry {
         this.startSketchSession(current);
       } else if (current.selectedGame === 'track') {
         this.startTrackSession(current);
+      } else if (current.selectedGame === 'bureau') {
+        this.startBureauSession(current);
       }
     }, this.countdownDurationMs);
 
@@ -1104,6 +1157,29 @@ export class RoomRegistry {
     if (room.trackSession) {
       room.trackSession.dispose();
       room.trackSession = null;
+    }
+  }
+
+  private startBureauSession(room: ManagedRoom): void {
+    this.stopBureauSession(room);
+    const bureauSession = new BureauRoomAdapter(room, room.bureauRules, {
+      sendToSeat: (seat, msg) => {
+        if (seat.connected && seat.activeSocket) {
+          this.sendJson(seat.activeSocket, msg);
+        }
+      },
+      broadcastSystemChat: (targetRoom, text) => {
+        this.broadcastSystemChat(targetRoom, text);
+      },
+    });
+    room.bureauSession = bureauSession;
+    bureauSession.start();
+  }
+
+  private stopBureauSession(room: ManagedRoom): void {
+    if (room.bureauSession) {
+      room.bureauSession.dispose();
+      room.bureauSession = null;
     }
   }
 
@@ -1406,6 +1482,7 @@ export class RoomRegistry {
     }, this.seatGracePeriodMs);
 
     room.sketchSession?.handlePlayerLeft(playerId);
+    room.bureauSession?.handlePlayerDisconnected(playerId, session.connId);
     room.stateSeq += 1;
     this.broadcastRoomState(room);
     this.scheduleEmptyRoomCleanupIfNeeded(room);
@@ -1512,6 +1589,45 @@ export class RoomRegistry {
         res.reason,
         'track:event'
       );
+    }
+  }
+
+  public handleBureauMessage(
+    session: ConnectedClientSession,
+    msg: BureauClientMessage
+  ): void {
+    const room = this.requireActiveRoomSeat(session, msg.t);
+    if (!room) return;
+    const seat = room.seats.get(session.playerId!);
+    if (!seat) return;
+
+    // Allow avatar_update and role_select cleanly even in Lobby before start
+    if (msg.t === 'bureau:avatar_update' && room.phase !== 'IN_GAME') {
+      seat.avatar = {
+        ...seat.avatar,
+        detective: { ...msg.wardrobe },
+      };
+      session.avatar = seat.avatar;
+      room.stateSeq += 1;
+      this.broadcastRoomState(room);
+      return;
+    }
+
+    if (
+      room.phase !== 'IN_GAME' ||
+      room.selectedGame !== 'bureau' ||
+      !room.bureauSession
+    ) {
+      return;
+    }
+
+    const res = room.bureauSession.handleClientMessage(
+      seat,
+      session.connId,
+      msg
+    );
+    if (!res.accepted && res.reason) {
+      this.sendError(session, 'invalid_input', res.reason, msg.t);
     }
   }
 
@@ -1653,6 +1769,7 @@ export class RoomRegistry {
   private disposeRoomTimers(room: ManagedRoom): void {
     this.stopSketchSession(room);
     this.stopTrackSession(room);
+    this.stopBureauSession(room);
     if (room.emptyCleanupTimer) {
       clearTimeout(room.emptyCleanupTimer);
       room.emptyCleanupTimer = null;
@@ -1724,6 +1841,7 @@ export class RoomRegistry {
         customWords: [...room.sketchRules.customWords],
       },
       trackRules: { ...room.trackRules },
+      bureauRules: { ...room.bureauRules },
       activeVotekicks,
       voiceLockedByCapacity: room.seats.size > MAX_VOICE_PEERS,
       players: players,

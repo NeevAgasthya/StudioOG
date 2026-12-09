@@ -5,6 +5,7 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  Radio,
   Shield,
   Volume2,
   VolumeX,
@@ -104,10 +105,29 @@ export const DynamicVoicePill: React.FC<DynamicVoicePillProps> = ({
       <div className="relative z-40 flex flex-col items-center">
         {/* Top-center matte #0A0A0A Dynamic Island pill with 1px rgba(255,255,255,0.12) rim in both themes */}
         <div
-          className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-full bg-[#0A0A0A] text-[#F5F5F7] border border-[rgba(255,255,255,0.12)] shadow-md select-none transition-transform duration-200"
+          className={`inline-flex items-center gap-2.5 h-10 px-3.5 rounded-full bg-[#0A0A0A] text-[#F5F5F7] border shadow-md select-none transition-all duration-200 ${
+            snap.bureauVoiceMode === 'dispatch_radio'
+              ? 'border-[#D4A359]/60 shadow-[0_0_18px_rgba(212,163,89,0.22)]'
+              : 'border-[rgba(255,255,255,0.12)]'
+          }`}
           role="region"
           aria-label="Dynamic Island Voice Controls"
+          data-voice-mode={snap.bureauVoiceMode}
         >
+          {snap.bureauVoiceMode === 'dispatch_radio' && (
+            <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[rgba(212,163,89,0.28)] font-mono text-[10px] tracking-wider uppercase text-[#D4A359]">
+              <Radio className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span>{snap.bureauChannelLabel ?? 'BUREAU DISPATCH · CH 13'}</span>
+            </div>
+          )}
+
+          {snap.bureauVoiceMode === 'spatial' && (
+            <div className="inline-flex items-center gap-1.5 pr-2 border-r border-[rgba(255,255,255,0.14)] font-mono text-[10px] tracking-wider uppercase text-[#8E8E93]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#30D158]" />
+              <span>{snap.bureauChannelLabel ?? 'SPATIAL · HRTF'}</span>
+            </div>
+          )}
+
           {snap.state === 'disconnected' && (
             <button
               type="button"
@@ -115,7 +135,11 @@ export const DynamicVoicePill: React.FC<DynamicVoicePillProps> = ({
               className="inline-flex items-center gap-2 text-xs font-medium text-[#F5F5F7] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#0A84FF] rounded-full px-1 py-0.5"
             >
               <Mic className="w-3.5 h-3.5 text-[#30D158]" strokeWidth={1.75} />
-              <span>Join Voice</span>
+              <span>
+                {snap.bureauVoiceMode === 'dispatch_radio'
+                  ? 'Join Radio'
+                  : 'Join Voice'}
+              </span>
             </button>
           )}
 
@@ -157,12 +181,22 @@ export const DynamicVoicePill: React.FC<DynamicVoicePillProps> = ({
                 ) : (
                   <Mic
                     className={`w-3.5 h-3.5 ${
-                      snap.selfSpeaking ? 'text-[#30D158]' : 'text-[#F5F5F7]'
+                      snap.selfSpeaking
+                        ? snap.bureauVoiceMode === 'dispatch_radio'
+                          ? 'text-[#D4A359]'
+                          : 'text-[#30D158]'
+                        : 'text-[#F5F5F7]'
                     }`}
                     strokeWidth={1.75}
                   />
                 )}
-                <span>{snap.selfMuted ? 'Muted' : 'Voice Live'}</span>
+                <span>
+                  {snap.selfMuted
+                    ? 'Muted'
+                    : snap.bureauVoiceMode === 'dispatch_radio'
+                      ? 'TX Live'
+                      : 'Voice Live'}
+                </span>
               </button>
 
               {/* 4-bar live waveform indicator */}
@@ -266,10 +300,16 @@ export const DynamicVoicePill: React.FC<DynamicVoicePillProps> = ({
                         </div>
                         <div className="text-[11px] text-[#8E8E93]">
                           {isSpeaking
-                            ? 'Speaking'
-                            : p.voiceJoined
-                              ? 'Connected'
-                              : 'Not in voice'}
+                            ? peerState.routingMode === 'radio'
+                              ? 'VHF Radio TX'
+                              : 'Speaking'
+                            : peerState.routingMode === 'radio'
+                              ? 'CH 13 · Field Radio'
+                              : peerState.routingMode === 'spatial'
+                                ? 'Same Room · Spatial HRTF'
+                                : p.voiceJoined
+                                  ? 'Connected'
+                                  : 'Not in voice'}
                         </div>
                       </div>
                     </div>

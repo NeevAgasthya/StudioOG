@@ -52,6 +52,15 @@ export const MESSAGE_TYPE_CAPS: Readonly<Record<string, MessageCapEntry>> = {
   'sys:ping': { maxBytes: 512, enabledInP0: true, phase: 'P0' },
   'sketch:ops': { maxBytes: 32 * 1024, enabledInP0: true, phase: 'P3' },
   'track:event': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
+  'bureau:role_select': { maxBytes: 512, enabledInP0: true, phase: 'P3' },
+  'bureau:avatar_update': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
+  'bureau:travel': { maxBytes: 512, enabledInP0: true, phase: 'P3' },
+  'bureau:interact': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
+  'bureau:corkboard_pin': { maxBytes: 2048, enabledInP0: true, phase: 'P3' },
+  'bureau:corkboard_link': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
+  'bureau:phone_call': { maxBytes: 512, enabledInP0: true, phase: 'P3' },
+  'bureau:final_accuse': { maxBytes: 1024, enabledInP0: true, phase: 'P3' },
+  'bureau:transform': { maxBytes: 512, enabledInP0: true, phase: 'P3' },
   'sketch:keyframe': { maxBytes: 512 * 1024, enabledInP0: false, phase: 'P3' },
   'track:import': { maxBytes: 32 * 1024, enabledInP0: false, phase: 'P12' },
   'track:submit': { maxBytes: 64 * 1024, enabledInP0: false, phase: 'P14' },
@@ -67,6 +76,8 @@ export const SKETCH_MIN_PLAYERS = 2;
 export const SKETCH_MAX_PLAYERS = 12;
 export const TRACK_MIN_PLAYERS = 2;
 export const TRACK_MAX_PLAYERS = 8;
+export const BUREAU_MIN_PLAYERS = 1;
+export const BUREAU_MAX_PLAYERS = 8;
 
 /**
  * Binary opcodes and frame sizes.
@@ -115,6 +126,8 @@ export const RATE_LIMITS = {
   voiceSignalPerConnection: { limit: 30, windowMs: 2_000 },
   sketchOpsPerConnection: { limit: 40, windowMs: 1_000 },
   carFramesPerConnection: { limit: 25, windowMs: 1_000 },
+  bureauTransformPerConnection: { limit: 30, windowMs: 1_000 },
+  bureauActionPerConnection: { limit: 20, windowMs: 2_000 },
   roomCreatesPerIp: { limit: 5, windowMs: 60_000 },
   roomJoinsPerIp: { limit: 5, windowMs: 10_000 },
   roomCodeGuessesPerIp: { limit: 10, windowMs: 60_000, lockoutMs: 60_000 },

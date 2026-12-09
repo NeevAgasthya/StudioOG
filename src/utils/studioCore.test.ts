@@ -170,6 +170,75 @@ import {
   scanlineFloodFillBuffer,
 } from '../games/sketch/canvasOps.ts';
 import {
+  BUREAU_FOG_COLOR_HEX,
+  BUREAU_FOG_DENSITY,
+  BUREAU_QUALITY_PROFILES,
+  BUREAU_TONE_MAPPING_EXPOSURE,
+  BureauEngine,
+  countActiveMeshDrawCalls,
+  countActiveShadowCastingLights,
+  detectBureauQualityTier,
+} from '../games/bureau/engine/BureauEngine.ts';
+import {
+  BureauFlashlightRig,
+  FLASHLIGHT_CONFIG,
+} from '../games/bureau/engine/FlashlightRig.ts';
+import {
+  BureauInteractionSystem,
+  INTERACTION_MAX_DISTANCE_M,
+} from '../games/bureau/engine/InteractionSystem.ts';
+import {
+  BUREAU_FIXED_DT,
+  BureauLoopController,
+  interpolateVec3InPlace,
+} from '../games/bureau/engine/LoopController.ts';
+import {
+  applyBakedVertexAO,
+  OBSIDIAN_FORENSIC_PALETTE,
+  ProceduralMaterialFactory,
+} from '../games/bureau/engine/ProceduralMaterials.ts';
+import { buildBureauTestRoom } from '../games/bureau/engine/TestRoomBuilder.ts';
+import {
+  BureauParticleSystem,
+  PARTICLE_BASE_COUNTS,
+  TOTAL_PARTICLE_POOL_CAPACITY,
+} from '../games/bureau/fx/ParticleSystem.ts';
+import {
+  BureauPhysicsWorld,
+  CHARACTER_CONTROLLER_CONFIG,
+} from '../games/bureau/physics/PhysicsWorld.ts';
+import {
+  BUREAU_MOVE_SPEEDS,
+  BureauPlayerController,
+} from '../games/bureau/physics/PlayerController.ts';
+import { AvatarAnimator } from '../games/bureau/characters/AvatarAnimator.ts';
+import {
+  countDetectiveTriangles,
+  DETECTIVE_ACCESSORY_META,
+  DETECTIVE_HAIR_COLORS,
+  DETECTIVE_HAIRSTYLE_META,
+  DETECTIVE_HELD_TOOL_META,
+  DETECTIVE_OUTFIT_COLORS,
+  DETECTIVE_OUTFIT_META,
+  DETECTIVE_ROLE_BADGE_META,
+  DETECTIVE_SKIN_TONES,
+  DetectiveAvatar,
+  loadDetectiveWardrobeFromStorage,
+  randomizeDetectiveWardrobe,
+  saveDetectiveWardrobeToStorage,
+} from '../games/bureau/characters/DetectiveAvatar.ts';
+import { WardrobeScene } from '../games/bureau/characters/WardrobeScene.ts';
+import {
+  DEFAULT_DETECTIVE_WARDROBE_CONFIG,
+  type DetectiveAccessory,
+  type DetectiveHairstyle,
+  type DetectiveHeldTool,
+  type DetectiveOutfit,
+  type DetectiveOutfitColor,
+  type DetectiveRoleBadge,
+  DetectiveWardrobeConfigSchema,
+} from '../shared/protocol.ts';
+import {
   computeHighSpeedEdgeIntensity,
   TrackVFX,
 } from '../games/track/world/TrackVFX.ts';
@@ -4498,7 +4567,1673 @@ describe('Prompt 12 (Bonus B) — Procreate-Grade Multiplayer Sketch Studio, 400
     expect(computeTimeLapseActionCount(20, 0.5)).toBe(10);
     expect(computeTimeLapseActionCount(20, 1.0)).toBe(20);
   });
+
+  it('Bureau 13 Phase 1: validates 60Hz LoopController, BureauEngine lighting/fog/quality tiers, 512px ProceduralMaterialFactory caching, and baked vertex AO', () => {
+    // 1. 60 Hz Fixed-Timestep LoopController & alpha interpolation
+    expect(BUREAU_FIXED_DT).toBeCloseTo(1 / 60, 6);
+    const loop = new BureauLoopController();
+    let substeps = 0;
+    loop.advance(1000, () => {
+      substeps += 1;
+    });
+    expect(substeps).toBe(0);
+    // Advance by 25ms (~1.5 steps at 60Hz)
+    const stepRes = loop.advance(1025, () => {
+      substeps += 1;
+    });
+    expect(substeps).toBe(1);
+    expect(stepRes.alpha).toBeGreaterThan(0.4);
+    expect(stepRes.alpha).toBeLessThan(0.6);
+
+    const outVec: [number, number, number] = [0, 0, 0];
+    interpolateVec3InPlace(outVec, [0, 1, 2], [10, 3, 6], 0.5);
+    expect(outVec).toEqual([5, 2, 4]);
+
+    // 2. Quality tier auto-detection & DPR caps (1.0 / 1.25 / 1.5)
+    expect(BUREAU_QUALITY_PROFILES.low.dprCap).toBe(1.0);
+    expect(BUREAU_QUALITY_PROFILES.medium.dprCap).toBe(1.25);
+    expect(BUREAU_QUALITY_PROFILES.high.dprCap).toBe(1.5);
+    expect(
+      detectBureauQualityTier({ rendererString: 'Google SwiftShader' }).tier
+    ).toBe('low');
+    expect(
+      detectBureauQualityTier({
+        rendererString: 'Apple M3 Max',
+        viewportMinSidePx: 1080,
+        hardwareConcurrency: 12,
+        isTouchDevice: false,
+      }).tier
+    ).toBe('high');
+
+    // 3. BureauEngine scene, fog, exposure, and 1 shadow-casting light rule
+    expect(BUREAU_TONE_MAPPING_EXPOSURE).toBe(1.05);
+    expect(BUREAU_FOG_COLOR_HEX).toBe(OBSIDIAN_FORENSIC_PALETTE.monsoonBlack);
+    expect(BUREAU_FOG_DENSITY).toBe(0.045);
+
+    const engine = new BureauEngine('high');
+    expect(engine.scene.fog).toBeInstanceOf(THREE.FogExp2);
+    expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+
+    // 4. 512px ProceduralMaterialFactory texture caching & baked vertex AO
+    const factory = new ProceduralMaterialFactory(512);
+    const plasterA = factory.getMaterial('damp_colonial_plaster');
+    const plasterB = factory.getMaterial('damp_colonial_plaster');
+    expect(plasterA).toBe(plasterB);
+    expect(plasterA.vertexColors).toBe(true);
+    const texSet = factory.getTextureSet('wet_asphalt_puddles');
+    expect(texSet.map.image.width).toBe(512);
+    expect(texSet.roughnessMap.image.height).toBe(512);
+    expect(texSet.normalMap.image.width).toBe(512);
+
+    const boxGeo = new THREE.BoxGeometry(2, 2, 2);
+    applyBakedVertexAO(boxGeo);
+    const colorAttr = boxGeo.getAttribute('color');
+    expect(colorAttr).toBeDefined();
+    expect(colorAttr.count).toBeGreaterThan(0);
+
+    boxGeo.dispose();
+    factory.dispose();
+    engine.dispose();
+  });
+
+  it('Bureau 13 Phase 1: executes glitch-free Rapier3D KinematicCharacterController walking, stair climbing via autostep, narrow doorframe traversal, crouching, and 3P anti-clipping camera', async () => {
+    expect(CHARACTER_CONTROLLER_CONFIG.offset).toBe(0.02);
+    expect(CHARACTER_CONTROLLER_CONFIG.autostepMaxHeight).toBe(0.35);
+    expect(CHARACTER_CONTROLLER_CONFIG.autostepMinWidth).toBe(0.25);
+    expect(CHARACTER_CONTROLLER_CONFIG.snapToGroundDistance).toBe(0.3);
+    expect(CHARACTER_CONTROLLER_CONFIG.standingEyeHeight).toBe(1.62);
+    expect(CHARACTER_CONTROLLER_CONFIG.crouchingEyeHeight).toBe(1.05);
+    expect(BUREAU_MOVE_SPEEDS.walkMps).toBe(3.4);
+    expect(BUREAU_MOVE_SPEEDS.sprintMps).toBe(5.2);
+    expect(BUREAU_MOVE_SPEEDS.crouchMps).toBe(1.8);
+
+    const engine = new BureauEngine('high');
+    const physics = await BureauPhysicsWorld.create([0, 0.9, 3.2]);
+    const interaction = new BureauInteractionSystem();
+    const particles = new BureauParticleSystem('high', false);
+    const room = buildBureauTestRoom(engine, physics, interaction, particles);
+    const player = new BureauPlayerController(physics, false);
+
+    // 1. Climb the 6-step mezzanine staircase at X = 3.2m moving North (-Z)
+    player.resetAt(room.stairBasePoint, 0, 0);
+    const startFeetY = player.getTelemetry().position[1];
+
+    for (let tick = 0; tick < 110; tick++) {
+      player.stepFixed(BUREAU_FIXED_DT, {
+        moveX: 0,
+        moveZ: -1, // walk forward (-Z) up the stairs
+        sprint: false,
+        crouch: false,
+        lookDeltaYawRad: 0,
+        lookDeltaPitchRad: 0,
+      });
+    }
+    const climbedTelemetry = player.getTelemetry();
+    expect(climbedTelemetry.position[1]).toBeGreaterThan(startFeetY + 0.95);
+    expect(climbedTelemetry.position[2]).toBeLessThan(1.0);
+
+    // 2. Walk cleanly through the narrow 1.16m doorframe at X = -1.6m, Z = -1.4m
+    player.resetAt(room.doorframeEntryPoint, 0, 0);
+    for (let tick = 0; tick < 60; tick++) {
+      player.stepFixed(BUREAU_FIXED_DT, {
+        moveX: 0.15, // slight diagonal rub against doorframe jamb to prove smooth wall-sliding
+        moveZ: -1,
+        sprint: false,
+        crouch: false,
+        lookDeltaYawRad: 0,
+        lookDeltaPitchRad: 0,
+      });
+    }
+    const throughDoorTelemetry = player.getTelemetry();
+    expect(throughDoorTelemetry.position[2]).toBeLessThan(-1.75);
+
+    // 3. Smooth crouch lerp from 1.62m standing to 1.05m crouched
+    expect(player.getTelemetry().eyeHeightM).toBeCloseTo(1.62, 1);
+    for (let tick = 0; tick < 30; tick++) {
+      player.stepFixed(BUREAU_FIXED_DT, {
+        moveX: 0,
+        moveZ: 0,
+        sprint: false,
+        crouch: true,
+        lookDeltaYawRad: 0,
+        lookDeltaPitchRad: 0,
+      });
+    }
+    expect(player.getTelemetry().eyeHeightM).toBeLessThan(1.1);
+    expect(player.getTelemetry().crouching).toBe(true);
+
+    // 4. Third-Person over-the-shoulder camera (`V` toggle) with Rapier anti-clipping raycast
+    player.setCrouching(false);
+    // Position player right in front of the South Wall (Z = 5.0m, wall face at Z = 4.8m) looking North (yaw = 0, so camera spring arm points South +Z into the wall)
+    player.resetAt([0, 0.9, 4.15], 0, 0);
+    player.setViewMode('third_person');
+    player.syncCameraAndFlashlight(1.0, engine.camera, room.playerAvatarMesh);
+    // Spring arm desired distance is 2.15m (which would put camera at Z = 6.3m behind the wall),
+    // but anti-clipping raycast must clamp camera Z strictly inside the wall face (< 4.8m)
+    expect(engine.camera.position.z).toBeLessThan(4.8);
+    expect(room.playerAvatarMesh.visible).toBe(true);
+
+    BureauEngine.disposeRoomHierarchy(room.roomRoot);
+    particles.dispose();
+    physics.dispose();
+    engine.dispose();
+  });
+
+  it('Bureau 13 Phase 1: validates Volumetric Flashlight, 2.8m Center-Screen Interaction Raycaster, Pooled 7-Archetype ParticleSystem, and <= 55 draw call budget', async () => {
+    const engine = new BureauEngine('high');
+    const physics = await BureauPhysicsWorld.create([0, 0.9, 3.2]);
+    const flashlight = new BureauFlashlightRig();
+    engine.scene.add(flashlight.root);
+
+    const interaction = new BureauInteractionSystem();
+    const particles = new BureauParticleSystem('high', false);
+    engine.scene.add(particles.instancedMesh);
+
+    let inspectedTitle = '';
+    const room = buildBureauTestRoom(engine, physics, interaction, particles, {
+      onInspectItem: (title) => {
+        inspectedTitle = title;
+      },
+    });
+
+    // 1. Volumetric Flashlight configuration & toggle
+    expect(FLASHLIGHT_CONFIG.colorHex).toBe('#FFF3DC');
+    expect(FLASHLIGHT_CONFIG.distanceM).toBe(22);
+    expect(FLASHLIGHT_CONFIG.angleRad).toBe(0.42);
+    expect(FLASHLIGHT_CONFIG.penumbra).toBe(0.65);
+    expect(flashlight.spotLight.castShadow).toBe(false);
+    expect(flashlight.toggle()).toBe(false);
+    expect(flashlight.spotLight.visible).toBe(false);
+    expect(flashlight.toggle()).toBe(true);
+
+    // 2. Center-screen Interaction Raycaster (2.8m range) & reticle morph
+    expect(INTERACTION_MAX_DISTANCE_M).toBe(2.8);
+    // Place camera 1.1m in front of the Manila Case 01 Dossier at (-1.38, 0.795, 1.42) and look directly at it
+    engine.camera.position.set(-1.38, 1.35, 2.35);
+    engine.camera.lookAt(-1.38, 0.795, 1.42);
+    engine.camera.updateMatrixWorld(true);
+    room.roomRoot.updateMatrixWorld(true);
+
+    const hovered = interaction.updateFromCamera(engine.camera, 0.1);
+    expect(hovered).not.toBeNull();
+    expect(hovered?.id).toBe('case_01_dossier');
+    expect(hovered?.promptLabel).toBe('[E] Inspect Case 01 Dossier');
+    expect(interaction.getReticleMorph01()).toBeGreaterThan(0.5);
+
+    interaction.triggerInteract();
+    expect(inspectedTitle).toContain('Case 01');
+
+    // 3. Pooled 7-Archetype ParticleSystem in 1 InstancedMesh draw call + tier scaling (40% / 75% / 100%)
+    expect(TOTAL_PARTICLE_POOL_CAPACITY).toBe(598);
+    expect(PARTICLE_BASE_COUNTS.DUST_MOTE).toBe(80);
+    expect(PARTICLE_BASE_COUNTS.MONSOON_RAIN).toBe(350);
+    expect(PARTICLE_BASE_COUNTS.PUDDLE_RIPPLE).toBe(48);
+    expect(PARTICLE_BASE_COUNTS.GROUND_MIST).toBe(36);
+    expect(PARTICLE_BASE_COUNTS.SMOKE_WISP).toBe(28);
+    expect(PARTICLE_BASE_COUNTS.VENT_DUST).toBe(24);
+    expect(PARTICLE_BASE_COUNTS.ELECTRIC_SPARK).toBe(32);
+
+    expect(particles.getActiveCountForType('MONSOON_RAIN')).toBe(350);
+    particles.applyQualityTier('medium');
+    expect(particles.getActiveCountForType('MONSOON_RAIN')).toBe(
+      Math.round(350 * 0.75)
+    );
+    particles.applyQualityTier('low');
+    expect(particles.getActiveCountForType('MONSOON_RAIN')).toBe(
+      Math.round(350 * 0.4)
+    );
+    particles.applyQualityTier('high');
+
+    particles.triggerElectricSparkBurst([-0.45, 1.48, -1.16], 16);
+    particles.update(BUREAU_FIXED_DT, 0, [0, 1.6, 1.5]);
+    expect(particles.getTotalActiveCount()).toBeGreaterThan(566);
+
+    // 4. Strictly <= 55 draw calls and strictly 1 active shadow-casting light in the room
+    const totalDrawCalls = countActiveMeshDrawCalls(engine.scene);
+    const activeShadowLights = countActiveShadowCastingLights(engine.scene);
+    expect(totalDrawCalls).toBeLessThanOrEqual(55);
+    expect(activeShadowLights).toBe(1);
+
+    BureauEngine.disposeRoomHierarchy(room.roomRoot);
+    particles.dispose();
+    flashlight.dispose();
+    physics.dispose();
+    engine.dispose();
+  });
+
+  it('Bureau 13 Phase 2: builds articulated DetectiveAvatar (~1,800-2,400 tris), customizes every wardrobe slot, persists across storage refresh, and animates stride/blink/look-at/aim/voice', () => {
+    // 1. Validate all preset catalog sizes match Phase 2 specification
+    expect(DETECTIVE_SKIN_TONES).toHaveLength(6);
+    expect(Object.keys(DETECTIVE_HAIRSTYLE_META)).toHaveLength(6);
+    expect(DETECTIVE_HAIR_COLORS).toHaveLength(5);
+    expect(Object.keys(DETECTIVE_OUTFIT_META)).toHaveLength(4);
+    expect(Object.keys(DETECTIVE_OUTFIT_COLORS)).toHaveLength(6);
+    expect(Object.keys(DETECTIVE_ACCESSORY_META)).toHaveLength(7);
+    expect(Object.keys(DETECTIVE_ROLE_BADGE_META)).toHaveLength(5);
+    expect(Object.keys(DETECTIVE_HELD_TOOL_META)).toHaveLength(4);
+
+    // 2. Build articulated DetectiveAvatar & verify triangle budget (~1,800–2,400 tris) across outfits, hairstyles, and accessories
+    const avatar = new DetectiveAvatar(DEFAULT_DETECTIVE_WARDROBE_CONFIG);
+    const defaultTris = countDetectiveTriangles(avatar.root);
+    expect(defaultTris).toBeGreaterThanOrEqual(1600);
+    expect(defaultTris).toBeLessThanOrEqual(2450);
+
+    const hairstyles = Object.keys(
+      DETECTIVE_HAIRSTYLE_META
+    ) as DetectiveHairstyle[];
+    const outfits = Object.keys(DETECTIVE_OUTFIT_META) as DetectiveOutfit[];
+    const colors = Object.keys(
+      DETECTIVE_OUTFIT_COLORS
+    ) as DetectiveOutfitColor[];
+    const accessories = Object.keys(
+      DETECTIVE_ACCESSORY_META
+    ) as DetectiveAccessory[];
+    const roles = Object.keys(
+      DETECTIVE_ROLE_BADGE_META
+    ) as DetectiveRoleBadge[];
+    const tools = Object.keys(DETECTIVE_HELD_TOOL_META) as DetectiveHeldTool[];
+
+    for (let i = 0; i < 6; i++) {
+      avatar.applyWardrobeConfig({
+        skinToneIdx: i % 6,
+        hairstyle: hairstyles[i % hairstyles.length]!,
+        hairColorIdx: i % 5,
+        outfit: outfits[i % outfits.length]!,
+        outfitColor: colors[i % colors.length]!,
+        accessory: accessories[i % accessories.length]!,
+        roleBadge: roles[i % roles.length]!,
+        heldTool: tools[i % tools.length]!,
+      });
+      const tris = countDetectiveTriangles(avatar.root);
+      expect(tris).toBeGreaterThanOrEqual(1600);
+      expect(tris).toBeLessThanOrEqual(2450);
+    }
+
+    // 3. Verify storage persistence & Zod validation round-trip across refresh
+    const memMap = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => memMap.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        memMap.set(k, v);
+      },
+      removeItem: (k: string) => {
+        memMap.delete(k);
+      },
+      clear: () => memMap.clear(),
+      key: () => null,
+      length: 0,
+    } as Storage;
+
+    const randomized = randomizeDetectiveWardrobe(42);
+    expect(DetectiveWardrobeConfigSchema.safeParse(randomized).success).toBe(
+      true
+    );
+    saveDetectiveWardrobeToStorage(randomized, mockStorage);
+    const reloaded = loadDetectiveWardrobeFromStorage(mockStorage);
+    expect(reloaded).toEqual(randomized);
+
+    // 4. Verify Procedural AvatarAnimator: 3-6s blink timer, walk stride + footsteps, crouch knee flexion, head/spine look-at, right-arm aim pose, and live voice jaw speaking
+    const animator = new AvatarAnimator(avatar.joints, 99);
+    const initialSnap = animator.getSnapshot();
+    expect(initialSnap.timeUntilNextBlinkSec).toBeGreaterThanOrEqual(3.0);
+    expect(initialSnap.timeUntilNextBlinkSec).toBeLessThanOrEqual(6.0);
+
+    // Trigger natural blink and step halfway through 140ms blink envelope
+    animator.triggerBlink();
+    animator.update({ dtSec: 0.07, horizontalSpeedMps: 0 });
+    expect(animator.getSnapshot().blinkProgress01).toBeGreaterThan(0.8);
+    expect(avatar.joints.leftEyelidMesh.rotation.x).toBeGreaterThan(-0.35);
+
+    // Velocity-driven walk stride with synced footstep callbacks, camera look-at, tool aim, and voice speaking
+    const footsteps: ('left' | 'right')[] = [];
+    for (let tick = 0; tick < 60; tick++) {
+      animator.update({
+        dtSec: 1 / 60,
+        horizontalSpeedMps: 3.4,
+        crouching: false,
+        sprinting: false,
+        lookYawOffsetRad: 0.55,
+        lookPitchRad: -0.35,
+        aimingTool: true,
+        voiceVolume01: 0.85,
+        onFootstep: (foot) => footsteps.push(foot),
+      });
+    }
+    expect(footsteps.length).toBeGreaterThanOrEqual(3);
+    expect(footsteps).toContain('left');
+    expect(footsteps).toContain('right');
+    // Head and upper spine turn toward lookYawOffsetRad (+0.55 rad)
+    expect(avatar.joints.headPivot.rotation.y).toBeGreaterThan(0.15);
+    expect(avatar.joints.spinePivot.rotation.y).toBeGreaterThan(0.05);
+    // Right arm is raised into forward tool aim pose
+    expect(avatar.joints.rightUpperArmPivot.rotation.x).toBeLessThan(-0.35);
+    // Jaw opens during voice speaking
+    expect(animator.getSnapshot().jawOpenRad).toBeGreaterThan(0.05);
+
+    // Crouch posture: pelvis drops and knees flex with zero limb detachment
+    for (let tick = 0; tick < 30; tick++) {
+      animator.update({
+        dtSec: 1 / 60,
+        horizontalSpeedMps: 0,
+        crouching: true,
+      });
+    }
+    expect(avatar.joints.pelvisPivot.position.y).toBeLessThan(0.7);
+    expect(avatar.joints.leftLowerLegPivot.rotation.x).toBeGreaterThan(0.6);
+    avatar.root.updateMatrixWorld(true);
+    expect(avatar.joints.rightHandSocket.parent).toBe(
+      avatar.joints.rightForearmPivot
+    );
+
+    // 5. WardrobeScene turntable inertia drag & camera focus
+    const wardrobeScene = new WardrobeScene(randomized);
+    const startYaw = wardrobeScene.getTurntableYawRad();
+    wardrobeScene.applyOrbitDrag(120);
+    wardrobeScene.stepAndRender(1 / 60);
+    expect(wardrobeScene.getTurntableYawRad()).toBeGreaterThan(startYaw + 0.8);
+    wardrobeScene.setCameraFocus('portrait');
+    wardrobeScene.setPreviewPose('voice_check');
+    for (let i = 0; i < 20; i++) {
+      wardrobeScene.stepAndRender(1 / 60);
+    }
+    expect(wardrobeScene.getCameraFocus()).toBe('portrait');
+    expect(wardrobeScene.getPreviewPose()).toBe('voice_check');
+
+    wardrobeScene.dispose();
+    avatar.dispose();
+  });
+
+  it('Bureau 13 Phase 2: broadcasts custom 3D DetectiveWardrobeConfig across peers in a live multiplayer room via AvatarConfigSchema', async () => {
+    const server = await createStudioServer({
+      port: 0,
+      attachViteOrStatic: false,
+      silentLogs: true,
+    });
+    const wsUrl = `ws://127.0.0.1:${server.getPort()}/ws`;
+    const host = await connectWs(wsUrl);
+    const guest = await connectWs(wsUrl);
+
+    try {
+      const hostDetective = {
+        skinToneIdx: 1,
+        hairstyle: 'curly_volume' as const,
+        hairColorIdx: 0,
+        outfit: 'trench_coat' as const,
+        outfitColor: 'oxblood' as const,
+        accessory: 'tortoiseshell_glasses' as const,
+        roleBadge: 'lead_investigator' as const,
+        heldTool: 'slr_camera' as const,
+      };
+
+      host.send(
+        JSON.stringify({
+          v: 1,
+          t: 'session:hello',
+          playerId: 'bureau-host-01',
+          displayName: 'Athreya',
+          avatar: {
+            tone: 1,
+            eyes: 2,
+            mouth: 1,
+            accessory: 3,
+            detective: hostDetective,
+          },
+        })
+      );
+      await waitForJsonMessage(host, (m) => m.t === 'session:welcome');
+      host.send(JSON.stringify({ v: 1, t: 'room:create', game: 'track' }));
+      const created = await waitForJsonMessage(
+        host,
+        (m) => m.t === 'room:state'
+      );
+      if (created.t !== 'room:state') throw new Error('Expected room:state');
+      const roomCode = created.room.roomCode;
+      expect(created.room.players[0]?.avatar.detective).toEqual(hostDetective);
+
+      guest.send(
+        JSON.stringify({
+          v: 1,
+          t: 'session:hello',
+          playerId: 'bureau-guest-02',
+          displayName: 'Sneha',
+          avatar: {
+            tone: 3,
+            eyes: 1,
+            mouth: 2,
+            accessory: 0,
+          },
+        })
+      );
+      await waitForJsonMessage(guest, (m) => m.t === 'session:welcome');
+      guest.send(JSON.stringify({ v: 1, t: 'room:join', roomCode }));
+      await waitForJsonMessage(
+        host,
+        (m) => m.t === 'room:state' && m.room.players.length === 2
+      );
+
+      const guestUpdatedDetective = {
+        skinToneIdx: 4,
+        hairstyle: 'bun_ponytail' as const,
+        hairColorIdx: 2,
+        outfit: 'deccan_field_jacket' as const,
+        outfitColor: 'olive' as const,
+        accessory: 'press_scarf' as const,
+        roleBadge: 'darkroom_tech' as const,
+        heldTool: 'magnifying_loupe' as const,
+      };
+
+      const syncedPromise = waitForJsonMessage(
+        host,
+        (m) =>
+          m.t === 'room:state' &&
+          m.room.players.some(
+            (p) =>
+              p.playerId === 'bureau-guest-02' &&
+              p.avatar.detective?.roleBadge === 'darkroom_tech'
+          )
+      );
+
+      guest.send(
+        JSON.stringify({
+          v: 1,
+          t: 'profile:update',
+          displayName: 'Sneha',
+          avatar: {
+            tone: 3,
+            eyes: 1,
+            mouth: 2,
+            accessory: 0,
+            detective: guestUpdatedDetective,
+          },
+        })
+      );
+
+      const syncedState = await syncedPromise;
+      if (syncedState.t !== 'room:state') throw new Error('Expected room:state');
+      const guestEntry = syncedState.room.players.find(
+        (p) => p.playerId === 'bureau-guest-02'
+      );
+      expect(guestEntry?.avatar.detective).toEqual(guestUpdatedDetective);
+    } finally {
+      host.close();
+      guest.close();
+      await server.close();
+    }
+  });
+
+  it('Bureau 13 Phase 3: builds Bureau 13 HQ (10x8x3.4m + 4x4x3.2m Darkroom + Street Diorama), passes <= 55 draw calls & 1 shadow light, walks into Darkroom watertight, and raycasts every Minute-0 hero prop', async () => {
+    const {
+      BUREAU_HQ_DIMENSIONS,
+      BUREAU_HQ_SPAWN_POINT,
+      buildBureauOfficeScene,
+    } = await import('../games/bureau/world/BureauOfficeScene.ts');
+    const {
+      BureauEngine,
+      countActiveMeshDrawCalls,
+      countActiveShadowCastingLights,
+    } = await import('../games/bureau/engine/BureauEngine.ts');
+    const { BureauFlashlightRig } = await import(
+      '../games/bureau/engine/FlashlightRig.ts'
+    );
+    const { BureauInteractionSystem } = await import(
+      '../games/bureau/engine/InteractionSystem.ts'
+    );
+    const { BureauParticleSystem } = await import(
+      '../games/bureau/fx/ParticleSystem.ts'
+    );
+    const { BureauPhysicsWorld } = await import(
+      '../games/bureau/physics/PhysicsWorld.ts'
+    );
+    const { BureauPlayerController } = await import(
+      '../games/bureau/physics/PlayerController.ts'
+    );
+    const THREE = await import('three');
+
+    expect(BUREAU_HQ_DIMENSIONS.mainOffice).toEqual({
+      width: 10.0,
+      depth: 8.0,
+      height: 3.4,
+      center: [0, 0, 0],
+    });
+    expect(BUREAU_HQ_DIMENSIONS.darkroom).toEqual({
+      width: 4.0,
+      depth: 4.0,
+      height: 3.2,
+      center: [-7.0, 0, 0],
+      doorwayWidth: 1.4,
+    });
+    expect(BUREAU_HQ_DIMENSIONS.northWindow).toEqual({
+      width: 4.2,
+      height: 2.2,
+      z: -4.0,
+    });
+
+    const engine = new BureauEngine('high');
+    const flashlight = new BureauFlashlightRig();
+    engine.scene.add(flashlight.root);
+    const interaction = new BureauInteractionSystem();
+    const particles = new BureauParticleSystem('high', false);
+    engine.scene.add(particles.instancedMesh);
+    const physics = await BureauPhysicsWorld.create(BUREAU_HQ_SPAWN_POINT);
+    const player = new BureauPlayerController(physics, false);
+
+    const inspectedItems: Array<{ title: string; detail: string }> = [];
+    const fanClickRotations: number[] = [];
+
+    const office = buildBureauOfficeScene(engine, physics, interaction, particles, {
+      onInspectItem: (title, detail) => inspectedItems.push({ title, detail }),
+      onCeilingFanClick: (rotNum) => fanClickRotations.push(rotNum),
+    });
+
+    try {
+      // 1. Strict performance & lighting budgets
+      const drawCalls = countActiveMeshDrawCalls(engine.scene);
+      const shadowLights = countActiveShadowCastingLights(engine.scene);
+      expect(drawCalls).toBeLessThanOrEqual(55);
+      expect(shadowLights).toBe(1);
+
+      // 2. Verify all 15 Minute-0 & HQ hero props are registered and discoverable via raycast
+      const expectedPropIds = [
+        'darkroom_motto',
+        'rotary_phone_line_2',
+        'slr_camera_desk',
+        'desk_dossiers',
+        'railway_wall_clock',
+        'prev_tenant_box',
+        'dispatch_map',
+        'forensic_corkboard',
+        'reel_to_reel_deck',
+        'archivist_crt_terminal',
+        'windowsill_radio',
+        'fire_escape_door',
+        'darkroom_developer_trays',
+        'darkroom_enlarger',
+        'north_window_tea_stall',
+      ];
+      expect(office.interactableObjects.length).toBe(expectedPropIds.length);
+
+      office.roomRoot.updateMatrixWorld(true);
+      const testCam = new THREE.PerspectiveCamera(64, 16 / 9, 0.05, 30);
+      const box = new THREE.Box3();
+      const targetCenter = new THREE.Vector3();
+
+      for (const obj of office.interactableObjects) {
+        const meta = obj.userData.interactable as { id: string } | undefined;
+        expect(meta).toBeDefined();
+        box.setFromObject(obj);
+        box.getCenter(targetCenter);
+
+        // Position camera 1.35m from the prop center along an unobstructed direction inside the room
+        const camOffset = new THREE.Vector3(0, 0.15, 1.35);
+        if (targetCenter.x > 4.2) camOffset.set(-1.35, 0.05, 0);
+        else if (targetCenter.x < -7.5) camOffset.set(1.35, 0.15, 0);
+        else if (targetCenter.x < -4.2 && Math.abs(targetCenter.z) < 0.5)
+          camOffset.set(1.35, -0.3, 0);
+        else if (targetCenter.x < -4.2) camOffset.set(1.35, 0.05, 0.2);
+        else if (targetCenter.z > 3.2) camOffset.set(0, 0, -1.35);
+        else if (targetCenter.z < -3.2) camOffset.set(0, 0.05, 1.35);
+
+        testCam.position.copy(targetCenter).add(camOffset);
+        testCam.lookAt(targetCenter);
+        testCam.updateMatrixWorld(true);
+
+        const hit = interaction.updateFromCamera(testCam, 1 / 60);
+        expect(hit).not.toBeNull();
+        expect(hit?.id).toBe(meta?.id);
+        interaction.triggerInteract();
+      }
+
+      // Verify key Minute-0 narrative copy was triggered on inspection
+      const combinedDetails = inspectedItems.map((i) => i.detail).join(' ');
+      expect(combinedDetails).toContain('white turns black and black turns white');
+      expect(combinedDetails).toContain("Line 2 dead since '98");
+      expect(combinedDetails).toContain('11:42');
+      expect(combinedDetails).toContain('₹500 advance');
+      expect(combinedDetails).toContain('Deccan Tea Stall');
+
+      // 3. Verify Act III cardboard box flip & fire-escape latch psychological mutation hooks
+      office.flipCardboardBoxForAct3(true);
+      office.setFireEscapeLatchOpen(true);
+      office.setLine2Ringing(true);
+
+      // 4. Verify watertight walking physics: walk cleanly from Main Office through 1.4m Darkroom doorway into Darkroom
+      physics.setPlayerPosition([-3.2, 0.9, 0.0]);
+      player.setOrientation(Math.PI * 0.5, 0); // Face West (-X)
+      for (let tick = 0; tick < 140; tick++) {
+        player.stepFixed(1 / 60, {
+          moveX: 0,
+          moveZ: -1, // Forward = West (-X)
+          sprint: false,
+          crouch: false,
+          lookDeltaYawRad: 0,
+          lookDeltaPitchRad: 0,
+        });
+      }
+      const darkroomTelemetry = player.getTelemetry();
+      expect(darkroomTelemetry.position[0]).toBeLessThan(-6.0);
+      expect(Math.abs(darkroomTelemetry.position[2])).toBeLessThan(0.8);
+
+      // Verify perimeter watertight north window wall blocks walking out into street
+      physics.setPlayerPosition([0.0, 0.9, -3.1]);
+      player.setOrientation(0, 0); // Face North (-Z)
+      for (let tick = 0; tick < 90; tick++) {
+        player.stepFixed(1 / 60, {
+          moveX: 0,
+          moveZ: -1,
+          sprint: true,
+          crouch: false,
+          lookDeltaYawRad: 0,
+          lookDeltaPitchRad: 0,
+        });
+      }
+      expect(player.getTelemetry().position[2]).toBeGreaterThan(-3.95);
+
+      // 5. Verify ceiling fan completes 3 rotations & triggers mechanical click on 3rd rotation, and shaders advance
+      for (let step = 0; step < 900; step++) {
+        office.update(1 / 60, false);
+        particles.update(1 / 60, 0, [0, 1.6, 0]);
+      }
+      expect(office.getCeilingFanRotationCount()).toBeGreaterThanOrEqual(3);
+      expect(fanClickRotations).toContain(3);
+    } finally {
+      office.dispose();
+      particles.dispose();
+      flashlight.dispose();
+      physics.dispose();
+      engine.dispose();
+    }
+  });
 });
+
+describe('Bureau 13 Phase 4: Interactive 3D Forensic Instruments & Evidence Workbench', () => {
+  it('runs all 6 forensic instruments end-to-end within draw-call budget and disposes cleanly', async () => {
+    const THREE = await import('three');
+    const {
+      BureauEngine,
+      countActiveMeshDrawCalls,
+      countActiveShadowCastingLights,
+    } = await import('../games/bureau/engine/BureauEngine.ts');
+    const { BureauPhysicsWorld } = await import(
+      '../games/bureau/physics/PhysicsWorld.ts'
+    );
+    const { BureauInteractionSystem } = await import(
+      '../games/bureau/engine/InteractionSystem.ts'
+    );
+    const { BureauParticleSystem } = await import(
+      '../games/bureau/fx/ParticleSystem.ts'
+    );
+    const { buildBureauOfficeScene, BUREAU_HQ_SPAWN_POINT } = await import(
+      '../games/bureau/world/BureauOfficeScene.ts'
+    );
+    const { BureauEvidenceInspector } = await import(
+      '../games/bureau/instruments/EvidenceInspector.ts'
+    );
+    const { BureauCameraInstrument } = await import(
+      '../games/bureau/instruments/CameraInstrument.ts'
+    );
+    const { BureauCorkboardSystem } = await import(
+      '../games/bureau/instruments/CorkboardSystem.ts'
+    );
+    const { BureauDarkroomInstrument, canAccessDarkroom } = await import(
+      '../games/bureau/instruments/DarkroomInstrument.ts'
+    );
+    const { BureauAudioDeckInstrument, canAccessAudioDeck } = await import(
+      '../games/bureau/instruments/AudioDeckInstrument.ts'
+    );
+    const { BureauPhoneInstrument } = await import(
+      '../games/bureau/instruments/PhoneInstrument.ts'
+    );
+    const { BureauArchiveTerminal } = await import(
+      '../games/bureau/instruments/ArchiveTerminal.ts'
+    );
+
+    const engine = new BureauEngine();
+    const physics = await BureauPhysicsWorld.create(BUREAU_HQ_SPAWN_POINT);
+    const interaction = new BureauInteractionSystem();
+    const particles = new BureauParticleSystem('high', false);
+    const office = buildBureauOfficeScene(engine, physics, interaction, particles);
+
+    let roll09Discovered = false;
+    let trayRippleCount = 0;
+    let line2IlluminatedFlag = false;
+    const discoveries: string[] = [];
+
+    const inspector = new BureauEvidenceInspector({
+      onUndersideDiscovered: () => {
+        roll09Discovered = true;
+      },
+    });
+    const cameraInst = new BureauCameraInstrument();
+    const corkboard = new BureauCorkboardSystem();
+    const darkroom = new BureauDarkroomInstrument({
+      onTrayRipple: () => {
+        trayRippleCount++;
+        office.pulseDeveloperTrayRipple(1.0);
+      },
+      onDiscovery: (f) => {
+        discoveries.push(f.id);
+        corkboard.pinEvidence({
+          id: f.id,
+          title: f.title,
+          subtitle: f.subtitle,
+          category: 'darkroom',
+          backNote: f.backNote,
+        });
+      },
+    });
+    const audioDeck = new BureauAudioDeckInstrument({
+      onDiscovery: (f) => {
+        discoveries.push(f.id);
+        corkboard.pinEvidence({
+          id: f.id,
+          title: f.title,
+          subtitle: f.subtitle,
+          category: 'audio',
+          backNote: f.backNote,
+        });
+      },
+    });
+    const phone = new BureauPhoneInstrument({
+      onLine2LightChange: (lit) => {
+        line2IlluminatedFlag = lit;
+        office.setLine2Ringing(lit);
+      },
+      onDiscovery: (f) => discoveries.push(f.id),
+    });
+    const archive = new BureauArchiveTerminal();
+
+    engine.scene.add(corkboard.root, inspector.root);
+
+    try {
+      // 0. Draw-call & shadow budget check with 3D Corkboard mounted inside Bureau 13 HQ
+      const totalDraws = countActiveMeshDrawCalls(engine.scene);
+      const totalShadows = countActiveShadowCastingLights(engine.scene);
+      expect(totalDraws).toBeLessThanOrEqual(55);
+      expect(totalShadows).toBe(1);
+
+      // 1. 3D Evidence Inspector: rotate dusty cardboard box upside down to uncover Roll #09
+      const cam = new THREE.PerspectiveCamera(64, 16 / 9, 0.05, 50);
+      cam.position.set(0, 1.62, -2.5);
+      cam.lookAt(-1.12, 1.5, -13.4);
+      cam.updateMatrixWorld(true);
+
+      inspector.open({
+        id: 'prev_tenant_box',
+        kind: 'dusty_cardboard_box',
+        title: 'Dusty Cardboard Box',
+        subtitle: 'Prev. Tenant — Room 13',
+        frontCaption: 'Sealed carton',
+        backNote: 'ROLL #09 taped underneath',
+      });
+      inspector.flipToBackOrUnderside();
+      inspector.zoomBy(0.2);
+      for (let i = 0; i < 45; i++) {
+        inspector.update(1 / 60, cam);
+      }
+      expect(roll09Discovered).toBe(true);
+      expect(inspector.getSnapshot().undersideRevealed).toBe(true);
+      inspector.close();
+
+      // 2. 3D Telephoto SLR Camera: aim out north window at Deccan Tea Stall, zoom 3.2x, snap & pin
+      cameraInst.setEquipped(true, cam);
+      cameraInst.setZoom(3.2);
+      for (let i = 0; i < 30; i++) {
+        cameraInst.update(1 / 60, cam);
+      }
+      expect(cameraInst.getState().aimedAtTeaStall).toBe(true);
+      expect(cam.fov).toBeLessThan(30);
+
+      const minute0Photo = cameraInst.captureSnapshot(null, engine.scene, cam);
+      expect(minute0Photo.isMinute0TeaStallShot).toBe(true);
+      expect(minute0Photo.dataUrl).toContain('data:image/png;base64');
+
+      corkboard.pinEvidence({
+        id: minute0Photo.id,
+        title: minute0Photo.title,
+        subtitle: minute0Photo.subtitle,
+        category: 'photo',
+        dataUrl: minute0Photo.dataUrl,
+      });
+      const redString = corkboard.linkPins(
+        minute0Photo.id,
+        'pin_clock_1142',
+        'Match flare & 11:42 chalk'
+      );
+      expect(redString).not.toBeNull();
+      expect(corkboard.getSnapshot().links.length).toBeGreaterThanOrEqual(2);
+      cameraInst.setEquipped(false, cam);
+      expect(cam.fov).toBeCloseTo(64, 1);
+
+      // 3. Darkroom Bath & Enlarger: role-gating + Track 4 67° shadow + Roll #09 Negative Invert
+      expect(canAccessDarkroom('field_scout', 3)).toBe(true);
+      expect(canAccessDarkroom('field_scout', 4)).toBe(false);
+      expect(canAccessDarkroom('darkroom_tech', 4)).toBe(true);
+
+      darkroom.dipInDeveloperTray();
+      expect(trayRippleCount).toBe(1);
+      for (let i = 0; i < 180; i++) darkroom.update(1 / 60);
+      darkroom.updateSettings({ contrast: 1.4, protractorAngleDeg: 67 });
+      expect(discoveries).toContain('pin_darkroom_shadow_1142am');
+
+      darkroom.unlockRoll09();
+      expect(darkroom.selectNegative('roll_09_bribe_negative')).toBe(true);
+      darkroom.dipInDeveloperTray();
+      for (let i = 0; i < 180; i++) darkroom.update(1 / 60);
+      darkroom.updateSettings({ negativeInvert: true, exposure: 0.0 });
+      expect(discoveries).toContain('pin_darkroom_roll09_bribe');
+
+      // 4. Reel-to-Reel Audio Scrubber: role-gating + monsoon filter whisper + 0.18s bell delay
+      expect(canAccessAudioDeck('lead_investigator', 2)).toBe(true);
+      expect(canAccessAudioDeck('lead_investigator', 5)).toBe(false);
+      expect(canAccessAudioDeck('audio_analyst', 5)).toBe(true);
+
+      audioDeck.setFilter({ mode: 'highpass', cutoffHz: 1850 });
+      expect(audioDeck.getSnapshot().monsoonFilteredOut).toBe(true);
+      expect(audioDeck.getSnapshot().whisperedClueText).toContain('Roll nine');
+
+      const syncRes = audioDeck.setRecordingBellMarker(7.42);
+      expect(syncRes.measuredDelaySec).toBeCloseTo(0.18, 2);
+      expect(syncRes.verified).toBe(true);
+      expect(discoveries).toContain('pin_audio_018s_delay');
+
+      // 5. Rotary Phone: Red Line 2 illumination + ₹500 expense advances + Windowsill Radio bulletin
+      const adv1 = phone.requestExpenseAdvance();
+      expect(adv1.granted).toBe(true);
+      expect(adv1.totalRupees).toBe(500);
+      expect(line2IlluminatedFlag).toBe(true);
+      expect(adv1.bulletin?.headline).toContain('LOCK #07');
+
+      // 6. Archivist CRT Terminal: fast search for Keshav's 6'1", Size 10 Boot & Locker #07
+      const keshavMatches = archive.setQuery('Keshav Size 10');
+      expect(keshavMatches.some((r) => r.code === 'SCR-1997-0412')).toBe(true);
+      const lockerMatches = archive.setQuery('Locker 7');
+      expect(lockerMatches.some((r) => r.code === 'JM-LOCKER-07')).toBe(true);
+
+      // 7. Corkboard Act III Final 5-Pin Reconstruction Verdict
+      const partialEval = corkboard.evaluateFinalReconstruction({
+        the_killer: 'tea_stall_owner',
+      });
+      expect(partialEval.allCorrect).toBe(false);
+
+      const solvedEval = corkboard.evaluateFinalReconstruction({
+        the_killer: 'inspector_pratap',
+        body_in_locker_7: 'keshav_rao',
+        real_crash_hour: '11_42_am',
+        hidden_5th_conspirator: 'subba_rao',
+        killers_location: 'inside_building',
+      });
+      expect(solvedEval.allCorrect).toBe(true);
+      expect(solvedEval.solvedCount).toBe(5);
+    } finally {
+      inspector.dispose();
+      cameraInst.dispose();
+      corkboard.dispose();
+      darkroom.dispose();
+      audioDeck.dispose();
+      office.dispose();
+      particles.dispose();
+      physics.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe('Bureau 13 Phase 5: The Four Walkable 3D Crime Scenes, Diegetic Scares & Zero-Leak Swaps', () => {
+  it('travels across all 4 crime scenes and back to Bureau 13 HQ with puzzles, micro-scares, Rapier colliders, and zero leaks across 6 consecutive swaps', async () => {
+    const {
+      BureauEngine,
+      countActiveMeshDrawCalls,
+      countActiveShadowCastingLights,
+    } = await import('../games/bureau/engine/BureauEngine.ts');
+    const { BureauPhysicsWorld } = await import(
+      '../games/bureau/physics/PhysicsWorld.ts'
+    );
+    const { BureauPlayerController } = await import(
+      '../games/bureau/physics/PlayerController.ts'
+    );
+    const { BureauInteractionSystem } = await import(
+      '../games/bureau/engine/InteractionSystem.ts'
+    );
+    const { BureauParticleSystem } = await import(
+      '../games/bureau/fx/ParticleSystem.ts'
+    );
+    const { BUREAU_HQ_SPAWN_POINT } = await import(
+      '../games/bureau/world/BureauOfficeScene.ts'
+    );
+    const { BureauSiteManager } = await import(
+      '../games/bureau/world/sites/BureauSiteManager.ts'
+    );
+    const { formatBureauNightClock } = await import(
+      '../games/bureau/world/sites/SiteCommon.ts'
+    );
+    const typeSignal = await import(
+      '../games/bureau/world/sites/SignalCabinScene.ts'
+    );
+    const typeMortuary = await import(
+      '../games/bureau/world/sites/MortuaryScene.ts'
+    );
+    const typeQuarters = await import(
+      '../games/bureau/world/sites/QuartersScene.ts'
+    );
+    const typeGodown = await import(
+      '../games/bureau/world/sites/GodownScene.ts'
+    );
+    // Keep TS module references alive
+    expect(typeSignal.buildSignalCabinScene).toBeTypeOf('function');
+    expect(typeMortuary.buildMortuaryScene).toBeTypeOf('function');
+    expect(typeQuarters.buildQuartersScene).toBeTypeOf('function');
+    expect(typeGodown.buildGodownScene).toBeTypeOf('function');
+
+    const engine = new BureauEngine();
+    const physics = await BureauPhysicsWorld.create(BUREAU_HQ_SPAWN_POINT);
+    const player = new BureauPlayerController(physics, false);
+    const interaction = new BureauInteractionSystem();
+    const particles = new BureauParticleSystem('high', false);
+    engine.scene.add(particles.instancedMesh);
+
+    const mgr = new BureauSiteManager(engine, physics, interaction, particles);
+
+    let rupees = 500;
+    let boardSolved = false;
+    const discoveries: string[] = [];
+    const scareHeadlines: string[] = [];
+
+    const callbacks = {
+      officeCallbacks: {},
+      fieldSiteCallbacks: {
+        availableRupees: () => rupees,
+        onSpendRupees: (amt: number) => {
+          if (rupees < amt) return false;
+          rupees -= amt;
+          return true;
+        },
+        isBoardSolved: () => boardSolved,
+        onDiscovery: (d: { readonly id: string }) => discoveries.push(d.id),
+        onScareEvent: (h: string) => scareHeadlines.push(h),
+      },
+    };
+
+    try {
+      // Initial HQ baseline
+      const hq0 = mgr.loadLocation('bureau_hq', callbacks, {
+        isInitialLoad: true,
+      });
+      const baselineSceneChildren = engine.scene.children.length;
+      const baselineHqDraws = countActiveMeshDrawCalls(engine.scene);
+      expect(baselineHqDraws).toBeLessThanOrEqual(55);
+      expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+      expect(hq0.officeHandles?.getReturnVisitMicroScareState()).toEqual({
+        chairRotatedDeg: 0,
+        fireEscapeLatchOpen: false,
+        muddyFootprintsVisible: false,
+      });
+      expect(formatBureauNightClock(mgr.getMinutesElapsed()).clockLabel).toBe(
+        '11:42 PM'
+      );
+
+      // 1. Travel to Site 1 — Signal Cabin 4 & Rainy Tracks (-14 min)
+      const site1 = mgr.loadLocation('signal_cabin_4', callbacks);
+      expect(mgr.getMinutesElapsed()).toBe(14);
+      expect(countActiveMeshDrawCalls(engine.scene)).toBeLessThanOrEqual(55);
+      expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+
+      const signalHandles = site1.fieldSiteHandles as ReturnType<
+        typeof typeSignal.buildSignalCabinScene
+      >;
+      // Grazing-angle (<25°) flashlight aimed directly at the 1997 signal logbook (-1.75, 4.02, 0.85)
+      site1.update(1 / 60, {
+        playerPosition: [-0.2, 4.1, 0.85],
+        flashlightEnabled: true,
+        flashlightOrigin: [-0.25, 4.32, 0.85],
+        flashlightDirection: [-0.98, -0.19, 0], // ~11° grazing angle (< 25°)
+        reducedMotion: false,
+      });
+      expect(signalHandles.isLogbookRevealed()).toBe(true);
+      expect(signalHandles.isCrossingGateSlammed()).toBe(true);
+      expect(signalHandles.isDampPolaroidSpawned()).toBe(true);
+      expect(discoveries).toContain('site1_signal_logbook_1142am');
+      expect(scareHeadlines.some((h) => h.includes('Crossing Gate'))).toBe(true);
+
+      // Return to Bureau 13 HQ (Visit 1 -> Wooden chair rotated 20° toward Darkroom!)
+      const hq1 = mgr.loadLocation('bureau_hq', callbacks);
+      expect(mgr.getReturnVisitCount()).toBe(1);
+      expect(hq1.officeHandles?.getReturnVisitMicroScareState()).toEqual({
+        chairRotatedDeg: 20,
+        fireEscapeLatchOpen: false,
+        muddyFootprintsVisible: false,
+      });
+
+      // 2. Travel to Site 2 — Gandhi Hospital Old Mortuary Annex (-16 min)
+      const site2 = mgr.loadLocation('mortuary_annex', callbacks);
+      expect(countActiveMeshDrawCalls(engine.scene)).toBeLessThanOrEqual(55);
+      expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+      const mortHandles = site2.fieldSiteHandles as ReturnType<
+        typeof typeMortuary.buildMortuaryScene
+      >;
+
+      // Advance 26.5s so fluorescent tube hits its 4-second blackout & sparks!
+      for (let step = 0; step < 270; step++) {
+        site2.update(0.1, {
+          playerPosition: [0, 0.9, 2.0],
+          flashlightEnabled: true,
+          flashlightOrigin: [0, 1.62, 2.0],
+          flashlightDirection: [0, 0, -1],
+          reducedMotion: false,
+        });
+      }
+      expect(mortHandles.isFluorescentBlackoutActive()).toBe(true);
+      expect(mortHandles.getBlackoutTriggerCount()).toBeGreaterThanOrEqual(1);
+
+      // Trigger Narsing ₹500 bribe register & Locker #07 Size 7 Chappal interactables
+      const regObj = site2.fieldSiteHandles!.interactableObjects.find(
+        (o) =>
+          (o.userData.interactable as { id: string } | undefined)?.id ===
+          'mortuary_register_narsing'
+      );
+      (
+        regObj?.userData.interactable as { onInteract?: () => void } | undefined
+      )?.onInteract?.();
+      expect(mortHandles.isRegisterUnlocked()).toBe(true);
+      expect(rupees).toBe(0);
+
+      const lockerObj = site2.fieldSiteHandles!.interactableObjects.find(
+        (o) =>
+          (o.userData.interactable as { id: string } | undefined)?.id ===
+          'mortuary_locker_07'
+      );
+      (
+        lockerObj?.userData.interactable as
+          | { onInteract?: () => void }
+          | undefined
+      )?.onInteract?.();
+      expect(mortHandles.isLocker07Open()).toBe(true);
+      expect(discoveries).toContain('site2_locker07_size7_chappal');
+
+      // Return to Bureau 13 HQ (Visit 2 -> Back fire-escape brass latch silently unhooked!)
+      const hq2 = mgr.loadLocation('bureau_hq', callbacks);
+      expect(mgr.getReturnVisitCount()).toBe(2);
+      expect(hq2.officeHandles?.getReturnVisitMicroScareState()).toEqual({
+        chairRotatedDeg: 20,
+        fireEscapeLatchOpen: true,
+        muddyFootprintsVisible: false,
+      });
+
+      // 3. Travel to Site 3 — Keshav's Abandoned Quarters 14B (-15 min)
+      const site3 = mgr.loadLocation('quarters_14b', callbacks);
+      expect(countActiveMeshDrawCalls(engine.scene)).toBeLessThanOrEqual(55);
+      expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+      const qHandles = site3.fieldSiteHandles as ReturnType<
+        typeof typeQuarters.buildQuartersScene
+      >;
+      expect(qHandles.getFilmStripCount()).toBe(24);
+
+      // Walk through the hanging 35mm film strips & shine torch onto back-corner wet negative
+      for (let i = 0; i < 40; i++) {
+        player.stepFixed(1 / 60, {
+          moveX: 0,
+          moveZ: -1,
+          sprint: false,
+          crouch: false,
+          lookDeltaYawRad: 0,
+          lookDeltaPitchRad: 0,
+        });
+        const pos = player.getTelemetry().position;
+        site3.update(1 / 60, {
+          playerPosition: pos,
+          flashlightEnabled: true,
+          flashlightOrigin: [-2.8, 1.65, -2.0],
+          flashlightDirection: [-0.707, 0, -0.707], // Aimed at (-3.75, 1.65, -2.95)
+          reducedMotion: false,
+        });
+        particles.update(1 / 60, 0, pos);
+      }
+      expect(qHandles.getMaxFilmStripSwingRad()).toBeGreaterThan(0.05);
+      expect(qHandles.isWetNegativeRevealed()).toBe(true);
+      expect(discoveries).toContain('site3_wet_negative_corkboard_vent');
+
+      // Return to Bureau 13 HQ (Visit 3 -> Wet muddy footprints stopping dead on center rug!)
+      const hq3 = mgr.loadLocation('bureau_hq', callbacks);
+      expect(mgr.getReturnVisitCount()).toBe(3);
+      expect(hq3.officeHandles?.getReturnVisitMicroScareState()).toEqual({
+        chairRotatedDeg: 20,
+        fireEscapeLatchOpen: true,
+        muddyFootprintsVisible: true,
+      });
+
+      // 4. Travel to Site 4 — Platform 6 Abandoned Parcel Godown (Act III, -18 min)
+      const site4 = mgr.loadLocation('parcel_godown', callbacks);
+      expect(countActiveMeshDrawCalls(engine.scene)).toBeLessThanOrEqual(55);
+      expect(countActiveShadowCastingLights(engine.scene)).toBe(1);
+      const gHandles = site4.fieldSiteHandles as ReturnType<
+        typeof typeGodown.buildGodownScene
+      >;
+
+      site4.update(0.5, {
+        playerPosition: [0, 0.9, 3.0],
+        flashlightEnabled: true,
+        flashlightOrigin: [0, 1.62, 3.0],
+        flashlightDirection: [0, 0, -1],
+        reducedMotion: false,
+      });
+      expect(Math.abs(gHandles.getSwayingBulbAngleRad())).toBeGreaterThan(0.01);
+
+      const pratapObj = site4.fieldSiteHandles!.interactableObjects.find(
+        (o) =>
+          (o.userData.interactable as { id: string } | undefined)?.id ===
+          'godown_inspector_pratap'
+      );
+      (
+        pratapObj?.userData.interactable as
+          | { onInteract?: () => void }
+          | undefined
+      )?.onInteract?.();
+      expect(gHandles.isPratapConfessed()).toBe(true);
+
+      const timerObj = site4.fieldSiteHandles!.interactableObjects.find(
+        (o) =>
+          (o.userData.interactable as { id: string } | undefined)?.id ===
+          'godown_shutter_timer_rig'
+      );
+      // Cannot defuse before solving the board
+      (
+        timerObj?.userData.interactable as
+          | { onInteract?: () => void }
+          | undefined
+      )?.onInteract?.();
+      expect(gHandles.isShutterTimerDefused()).toBe(false);
+
+      // Solve Final 5-Pin Reconstruction -> Defuses cleanly!
+      boardSolved = true;
+      (
+        timerObj?.userData.interactable as
+          | { onInteract?: () => void }
+          | undefined
+      )?.onInteract?.();
+      expect(gHandles.isShutterTimerDefused()).toBe(true);
+
+      // 5. Final swap back to Bureau 13 HQ: verify zero scene-graph/memory growth across all swaps!
+      mgr.loadLocation('bureau_hq', callbacks);
+      expect(engine.scene.children.length).toBe(baselineSceneChildren);
+      expect(countActiveMeshDrawCalls(engine.scene)).toBeLessThanOrEqual(55);
+      expect(mgr.getMinutesElapsed()).toBeGreaterThanOrEqual(90);
+    } finally {
+      mgr.dispose();
+      particles.dispose();
+      physics.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe('Bureau 13 Phase 6 — Server-Authoritative Multiplayer, Anti-Cheat Vault, Per-Location Culling & Spatial/VHF Voice', () => {
+  let bureauServer: StudioServerInstance | null = null;
+  const openSockets: WebSocket[] = [];
+
+  afterEach(async () => {
+    for (const s of openSockets) {
+      try {
+        s.terminate();
+      } catch {
+        // ignore
+      }
+    }
+    openSockets.length = 0;
+    if (bureauServer) {
+      await bureauServer.close();
+      bureauServer = null;
+    }
+  });
+
+  it('validates all 9 Bureau 13 Zod messages and enforces anti-cheat, 20Hz transform culling, live Corkboard sync, and Spatial->VHF Radio Dynamic Island switching across 2 live WebSocket clients', async () => {
+    const { BureauAudioEngine } = await import(
+      '../games/bureau/audio/BureauAudioEngine.ts'
+    );
+    const { BureauCorkboardSystem } = await import(
+      '../games/bureau/instruments/CorkboardSystem.ts'
+    );
+    const { StudioVoiceEngine } = await import('../services/voiceEngine.ts');
+
+    // 1. Zod strictness check on invalid bureau:transform coordinates
+    const badTransform = parseInboundClientJson(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:transform',
+        x: 9999,
+        y: 1,
+        z: 0,
+        yaw: 0,
+        pitch: 0,
+        crouch: false,
+        flashlightOn: true,
+        heldTool: 'flashlight',
+        locationId: 'bureau_hq',
+      })
+    );
+    expect(badTransform.ok).toBe(false);
+
+    // 2. Spin up real Studio Arcade WebSocket server & connect 2 detectives (Alice & Bob)
+    bureauServer = await createStudioServer({
+      port: 0,
+      attachViteOrStatic: false,
+      silentLogs: true,
+      countdownDurationMs: 60,
+    });
+    const wsUrl = `ws://127.0.0.1:${bureauServer.getPort()}/ws`;
+
+    const alice = await connectWs(wsUrl);
+    const bob = await connectWs(wsUrl);
+    openSockets.push(alice, bob);
+
+    // Record EVERY raw WebSocket frame received before ending to prove zero solution leakage
+    const preEndingFrames: string[] = [];
+    let caseEnded = false;
+    const recordRaw = (raw: WebSocket.RawData, isBinary: boolean) => {
+      if (isBinary || caseEnded) return;
+      preEndingFrames.push(raw.toString('utf8'));
+    };
+    alice.on('message', recordRaw);
+    bob.on('message', recordRaw);
+
+    const aliceWelcomeP = waitForJsonMessage(
+      alice,
+      (m) => m.t === 'session:welcome'
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'session:hello',
+        playerId: 'detective_alice_01',
+        displayName: 'Alice',
+      })
+    );
+    await aliceWelcomeP;
+
+    const bobWelcomeP = waitForJsonMessage(
+      bob,
+      (m) => m.t === 'session:welcome'
+    );
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'session:hello',
+        playerId: 'detective_bob_02',
+        displayName: 'Bob',
+      })
+    );
+    await bobWelcomeP;
+
+    // Alice creates a Bureau 13 room
+    const roomCreatedP = waitForJsonMessage(
+      alice,
+      (m) => m.t === 'room:state' && m.room.selectedGame === 'bureau'
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'room:create',
+        game: 'bureau',
+      })
+    );
+    const createdRoomMsg = await roomCreatedP;
+    if (createdRoomMsg.t !== 'room:state') throw new Error('Expected room:state');
+    const roomCode = createdRoomMsg.room.roomCode;
+
+    // Bob joins the room
+    const bobJoinedP = waitForJsonMessage(
+      bob,
+      (m) => m.t === 'room:state' && m.room.players.length === 2
+    );
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'room:join',
+        roomCode,
+      })
+    );
+    await bobJoinedP;
+
+    // Host configures 35-minute investigation clock
+    const rulesUpdatedP = waitForJsonMessage(
+      bob,
+      (m) => m.t === 'room:state' && m.room.bureauRules?.sessionMinutes === 35
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'lobby:rules',
+        bureauRules: { sessionMinutes: 35, maxPlayers: 6 },
+      })
+    );
+    await rulesUpdatedP;
+
+    // Start match -> wait for 3s countdown to launch IN_GAME & initial bureau:state
+    const aliceStartP = waitForJsonMessage(
+      alice,
+      (m) => m.t === 'bureau:state' && m.phase === 'MINUTE_ZERO',
+      6000
+    );
+    const bobStartP = waitForJsonMessage(
+      bob,
+      (m) => m.t === 'bureau:state' && m.phase === 'MINUTE_ZERO',
+      6000
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'lobby:start',
+        action: 'start',
+      })
+    );
+    const [aliceInitState, bobInitState] = await Promise.all([
+      aliceStartP,
+      bobStartP,
+    ]);
+    if (aliceInitState.t !== 'bureau:state' || bobInitState.t !== 'bureau:state') {
+      throw new Error('Expected bureau:state');
+    }
+
+    expect(aliceInitState.sharedToolsUnlocked).toBe(true); // 2 players <= 3 -> shared tools unlocked
+    expect(aliceInitState.sessionMinutes).toBe(35);
+    expect(aliceInitState.deadlineEndsAt).toBeGreaterThan(Date.now() + 30 * 60_000);
+    expect(aliceInitState.endingVerdict).toBeNull();
+
+    // 3. Customized detective wardrobe sync via bureau:avatar_update
+    const customWardrobe = {
+      skinToneIdx: 3,
+      hairstyle: 'swept_classic' as const,
+      hairColorIdx: 1,
+      outfit: 'deccan_field_jacket' as const,
+      outfitColor: 'navy' as const,
+      accessory: 'tortoiseshell_glasses' as const,
+      roleBadge: 'darkroom_tech' as const,
+      heldTool: 'slr_camera' as const,
+    };
+    const avatarSyncedP = waitForJsonMessage(
+      alice,
+      (m) =>
+        m.t === 'bureau:state' &&
+        m.players.some(
+          (p) =>
+            p.playerId === 'detective_bob_02' &&
+            p.wardrobe.outfit === 'deccan_field_jacket' &&
+            p.wardrobe.accessory === 'tortoiseshell_glasses'
+        )
+    );
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:avatar_update',
+        wardrobe: customWardrobe,
+      })
+    );
+    await avatarSyncedP;
+
+    // 4. Both in bureau_hq -> 20Hz transform packet relays live between Alice and Bob
+    const tfToAliceP = waitForJsonMessage(
+      alice,
+      (m) =>
+        m.t === 'bureau:transform' &&
+        m.fromPlayerId === 'detective_bob_02' &&
+        m.locationId === 'bureau_hq'
+    );
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:transform',
+        x: 1.45,
+        y: 0.9,
+        z: -0.75,
+        yaw: 0.85,
+        pitch: -0.18,
+        crouch: false,
+        flashlightOn: true,
+        heldTool: 'slr_camera',
+        locationId: 'bureau_hq',
+      })
+    );
+    const relayedTf = await tfToAliceP;
+    if (relayedTf.t !== 'bureau:transform') throw new Error('Expected transform');
+    expect(relayedTf.x).toBeCloseTo(1.45, 2);
+    expect(relayedTf.flashlightOn).toBe(true);
+    expect(relayedTf.heldTool).toBe('slr_camera');
+
+    // 5. Live Corkboard pin & red-string link sync across both clients
+    const pinSyncedP = waitForJsonMessage(
+      bob,
+      (m) =>
+        m.t === 'bureau:state' &&
+        m.evidenceState.pins.some((p) => p.id === 'pin_tea_stall_polaroid')
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:corkboard_pin',
+        pinId: 'pin_tea_stall_polaroid',
+        title: 'Deccan Tea Stall Match Flare',
+        subtitle: 'Minute-0 SLR Shot',
+        category: 'photo',
+        u: 0.62,
+        vCoord: 0.44,
+        backNote: 'Shadow falls at 67 degrees.',
+      })
+    );
+    await pinSyncedP;
+
+    const linkSyncedP = waitForJsonMessage(
+      bob,
+      (m) =>
+        m.t === 'bureau:state' &&
+        m.evidenceState.links.some(
+          (l) =>
+            (l.fromPinId === 'pin_yard4_photo' &&
+              l.toPinId === 'pin_tea_stall_polaroid') ||
+            (l.fromPinId === 'pin_tea_stall_polaroid' &&
+              l.toPinId === 'pin_yard4_photo')
+        )
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:corkboard_link',
+        action: 'add',
+        fromPinId: 'pin_yard4_photo',
+        toPinId: 'pin_tea_stall_polaroid',
+        tag: '67-deg shadow match',
+      })
+    );
+    const linkedState = await linkSyncedP;
+    if (linkedState.t !== 'bureau:state') throw new Error('Expected bureau:state');
+
+    // Verify 3D Corkboard reconciles server pins + links cleanly
+    const localBoard = new BureauCorkboardSystem();
+    localBoard.applyServerEvidenceSync(
+      linkedState.evidenceState.pins,
+      linkedState.evidenceState.links,
+      linkedState.evidenceState.boardSolved
+    );
+    const boardSnap = localBoard.getSnapshot();
+    expect(
+      boardSnap.pins.some((p) => p.id === 'pin_tea_stall_polaroid')
+    ).toBe(true);
+    expect(
+      boardSnap.links.some(
+        (l) =>
+          l.fromPinId === 'pin_tea_stall_polaroid' ||
+          l.toPinId === 'pin_tea_stall_polaroid'
+      )
+    ).toBe(true);
+    localBoard.dispose();
+
+    // 6. Strict Anti-Cheat: Wrong 5-pin accusation deducts 5m and NEVER reveals solution
+    const wrongAccuseEventP = waitForJsonMessage(
+      alice,
+      (m) => m.t === 'bureau:event' && m.kind === 'accuse_feedback'
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:final_accuse',
+        pins: {
+          KILLER: 'TEA_STALL_OWNER',
+          LOCKER_7: 'UNKNOWN_VAGRANT',
+          CRASH_TIME: '11:42_AM',
+          FIFTH_CONSPIRATOR: 'SUBBA_RAO',
+          KILLER_LOCATION: 'DECCAN_TEA_STALL',
+        },
+      })
+    );
+    const wrongEv = await wrongAccuseEventP;
+    if (wrongEv.t !== 'bureau:event') throw new Error('Expected bureau:event');
+    expect(wrongEv.solvedCount).toBe(2);
+
+    // Inspect EVERY raw frame sent so far: zero solution secrets leaked!
+    for (const frame of preEndingFrames) {
+      expect(frame).not.toContain('GROUND_FLOOR_INTERCOM');
+      expect(frame).not.toContain('revealedSolution');
+    }
+
+    // 7. Per-Location Culling + Spatial Voice -> VHF Walkie-Talkie Radio (Dynamic Island)
+    const mockVoiceClient = {
+      subscribe: () => () => {},
+      subscribeVoiceSignals: () => () => {},
+      sendVoiceSignal: () => {},
+    } as unknown as import('../services/wsClient.ts').StudioWsClient;
+    const voiceEngine = new StudioVoiceEngine(mockVoiceClient);
+    const audioEngine = new BureauAudioEngine(voiceEngine);
+
+    // Same location (`bureau_hq`) -> Dynamic Island in Spatial HRTF mode
+    const bannerSameRoom = audioEngine.syncSpatialVoice(
+      'bureau_hq',
+      [0, 1.62, 1.2],
+      0,
+      0,
+      [
+        {
+          playerId: 'detective_bob_02',
+          locationId: 'bureau_hq',
+          position: [1.45, 0.9, -0.75],
+          connected: true,
+        },
+      ]
+    );
+    expect(bannerSameRoom).toBe('spatial');
+    expect(voiceEngine.getSnapshot().bureauVoiceMode).toBe('spatial');
+    expect(voiceEngine.getSnapshot().bureauChannelLabel).toBe('SPATIAL · HRTF');
+
+    // Bob travels to Signal Cabin 4 -> deducts 14 in-game minutes server-side
+    const travelStateP = waitForJsonMessage(
+      alice,
+      (m) =>
+        m.t === 'bureau:state' &&
+        m.players.some(
+          (p) =>
+            p.playerId === 'detective_bob_02' &&
+            p.locationId === 'signal_cabin_4'
+        )
+    );
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:travel',
+        locationId: 'signal_cabin_4',
+      })
+    );
+    const afterTravelState = await travelStateP;
+    if (afterTravelState.t !== 'bureau:state') {
+      throw new Error('Expected bureau:state');
+    }
+    expect(afterTravelState.inGameMinutesElapsed).toBeGreaterThanOrEqual(19); // 5m accuse penalty + 14m travel
+
+    // Bob sends a transform from signal_cabin_4 -> MUST be culled from Alice (who is in bureau_hq)!
+    let aliceReceivedCulledTransform = false;
+    const cullSpy = (raw: WebSocket.RawData, isBinary: boolean) => {
+      if (isBinary) return;
+      const parsed = JSON.parse(raw.toString('utf8')) as ServerMessage;
+      if (
+        parsed.t === 'bureau:transform' &&
+        parsed.fromPlayerId === 'detective_bob_02'
+      ) {
+        aliceReceivedCulledTransform = true;
+      }
+    };
+    alice.on('message', cullSpy);
+    bob.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:transform',
+        x: 2.0,
+        y: 3.2,
+        z: -1.0,
+        yaw: 0.4,
+        pitch: 0,
+        crouch: false,
+        flashlightOn: true,
+        heldTool: 'flashlight',
+        locationId: 'bureau_hq', // Even if client tries to spoof bureau_hq, server uses authoritative locationId!
+      })
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    alice.off('message', cullSpy);
+    expect(aliceReceivedCulledTransform).toBe(false);
+
+    // Split location -> Audio engine automatically switches to VHF Radio + Dynamic Island `BUREAU DISPATCH · CH 13`
+    const bannerSplitRoom = audioEngine.syncSpatialVoice(
+      'bureau_hq',
+      [0, 1.62, 1.2],
+      0,
+      0,
+      [
+        {
+          playerId: 'detective_bob_02',
+          locationId: 'signal_cabin_4',
+          position: [2.0, 3.2, -1.0],
+          connected: true,
+        },
+      ]
+    );
+    expect(bannerSplitRoom).toBe('dispatch_radio');
+    expect(voiceEngine.getSnapshot().bureauVoiceMode).toBe('dispatch_radio');
+    expect(voiceEngine.getSnapshot().bureauChannelLabel).toBe(
+      'BUREAU DISPATCH · CH 13'
+    );
+
+    // The Silence Mechanic drops ambient room tone to near-zero before scares
+    audioEngine.triggerDreadSilence(4.0);
+    expect(audioEngine.getSnapshot().silenceActive).toBe(true);
+    expect(audioEngine.getSnapshot().ambienceGain).toBeLessThan(0.01);
+    audioEngine.dispose();
+    voiceEngine.dispose();
+
+    // 8. Final Authoritative 5-Pin Accusation -> Transitions cleanly to ENDING_SOLVED
+    caseEnded = true;
+    const solvedP = waitForJsonMessage(
+      bob,
+      (m) => m.t === 'bureau:state' && m.phase === 'ENDING_SOLVED'
+    );
+    alice.send(
+      JSON.stringify({
+        v: PROTOCOL_VERSION,
+        t: 'bureau:final_accuse',
+        pins: {
+          KILLER: 'KESHAV',
+          LOCKER_7: 'SUBBA_RAO',
+          CRASH_TIME: '11:42_AM',
+          FIFTH_CONSPIRATOR: 'SUBBA_RAO',
+          KILLER_LOCATION: 'GROUND_FLOOR_INTERCOM',
+        },
+      })
+    );
+    const solvedState = await solvedP;
+    if (solvedState.t !== 'bureau:state') throw new Error('Expected bureau:state');
+    expect(solvedState.endingVerdict?.solved).toBe(true);
+    expect(solvedState.endingVerdict?.solvedCount).toBe(5);
+    expect(solvedState.evidenceState.boardSolved).toBe(true);
+  }, 15_000);
+});
+
+
+
+
 
 
 
