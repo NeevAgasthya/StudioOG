@@ -80,41 +80,75 @@ export function buildMortuaryScene(
   );
 
   // =========================================================================
-  // 1. 16m × 4.5m COLD PALE-GREEN TILED CORRIDOR (#9FB3A8)
+  // 1. 16m × 4.5m COLD PALE-GREEN TILED CORRIDOR (#9FB3A8) WITH GROUT AO & WAINSCOT
   // =========================================================================
   const aoBounds = {
     floorY: 0,
     ceilingY: 3.3,
     roomHalfWidth: 2.25,
     roomHalfDepth: 8.0,
-    minCreaseFactor: 0.5,
+    minCreaseFactor: 0.44,
   };
   const corridorParts: THREE.BufferGeometry[] = [
-    // Tiled Floor & Ceiling
-    prepareSiteMergedPart(new THREE.PlaneGeometry(4.5, 16.0), {
-      pos: [0, 0, 0],
-      rot: [-Math.PI * 0.5, 0, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(4.5, 16.0), {
-      pos: [0, 3.3, 0],
-      rot: [Math.PI * 0.5, 0, 0],
-    }, aoBounds),
+    // Subdivided Tiled Floor & Ceiling for rich corner/baseboard vertex AO
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(4.5, 16.0, 6, 14),
+      {
+        pos: [0, 0, 0],
+        rot: [-Math.PI * 0.5, 0, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(4.5, 16.0, 6, 14),
+      {
+        pos: [0, 3.3, 0],
+        rot: [Math.PI * 0.5, 0, 0],
+      },
+      aoBounds
+    ),
     // West, East, North, South tiled walls
-    prepareSiteMergedPart(new THREE.PlaneGeometry(16.0, 3.3), {
-      pos: [-2.25, 1.65, 0],
-      rot: [0, Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(16.0, 3.3), {
-      pos: [2.25, 1.65, 0],
-      rot: [0, -Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(4.5, 3.3), {
-      pos: [0, 1.65, -8.0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(4.5, 3.3), {
-      pos: [0, 1.65, 8.0],
-      rot: [0, Math.PI, 0],
-    }, aoBounds),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(16.0, 3.3, 14, 4),
+      {
+        pos: [-2.25, 1.65, 0],
+        rot: [0, Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(16.0, 3.3, 14, 4),
+      {
+        pos: [2.25, 1.65, 0],
+        rot: [0, -Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(4.5, 3.3, 6, 4),
+      {
+        pos: [0, 1.65, -8.0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(4.5, 3.3, 6, 4),
+      {
+        pos: [0, 1.65, 8.0],
+        rot: [0, Math.PI, 0],
+      },
+      aoBounds
+    ),
+    // Raised tile wainscot chair-rails & baseboards along West and East corridor walls
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.05, 0.09, 16.0), {
+      pos: [-2.22, 1.22, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.05, 0.14, 16.0), {
+      pos: [-2.22, 0.07, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.05, 0.14, 16.0), {
+      pos: [2.22, 0.07, 0],
+    }),
   ];
   roomRoot.add(
     mergeSiteParts('MortuaryPaleGreenTiledCorridor', corridorParts, greenTileMat, {
@@ -124,16 +158,42 @@ export function buildMortuaryScene(
   );
 
   // =========================================================================
-  // 2. 12 BRUSHED-STEEL BODY LOCKERS (#01–#12), GURNEY, FLUORESCENT & BOOTH
+  // 2. 12 GROUNDED BRUSHED-STEEL LOCKERS (#01–#12), DETAILED GURNEY, PIPEWORK & BOOTH
   // =========================================================================
   const steelParts: THREE.BufferGeometry[] = [
-    // Main 12-locker cold-storage steel housing along East Wall (x = 1.85, z ∈ [-3.2, +4.0])
-    prepareSiteMergedPart(new THREE.BoxGeometry(0.76, 2.1, 7.2), {
-      pos: [1.85, 1.05, 0.4],
+    // Grounded concrete/steel plinth base + crown header for 12-locker cold-storage bank
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.84, 0.14, 7.36), {
+      pos: [1.84, 0.07, 0.4],
     }),
-    // Stainless Examination Gurney (center-west, x = -0.55, z = 0.6)
-    prepareSiteMergedPart(new THREE.BoxGeometry(0.86, 0.08, 2.05), {
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.76, 2.1, 7.2), {
+      pos: [1.85, 1.08, 0.4],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.82, 0.12, 7.32), {
+      pos: [1.84, 2.16, 0.4],
+    }),
+    // Stainless Examination Gurney (center-west, x = -0.55, z = 0.6) with tray rim, headrest, lower shelf & casters
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.86, 0.07, 2.05), {
       pos: [-0.55, 0.88, 0.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.78, 0.05, 1.88), {
+      pos: [-0.55, 0.42, 0.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.76, 0.08, 0.34), {
+      pos: [-0.55, 0.95, -0.18],
+      rot: [0.18, 0, 0],
+    }),
+    // Gurney tubular push bars & stainless kidney instrument tray on lower shelf
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.02, 0.02, 0.82, 8), {
+      pos: [-0.55, 0.93, -0.46],
+      rot: [0, 0, Math.PI * 0.5],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.02, 0.02, 0.82, 8), {
+      pos: [-0.55, 0.93, 1.66],
+      rot: [0, 0, Math.PI * 0.5],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.26, 0.04, 0.18), {
+      pos: [-0.48, 0.46, 0.45],
+      rot: [0, 0.24, 0],
     }),
     prepareSiteMergedPart(new THREE.CylinderGeometry(0.03, 0.03, 0.84, 8), {
       pos: [-0.9, 0.44, -0.3],
@@ -147,11 +207,51 @@ export function buildMortuaryScene(
     prepareSiteMergedPart(new THREE.CylinderGeometry(0.03, 0.03, 0.84, 8), {
       pos: [-0.2, 0.44, 1.5],
     }),
-    // Clerk booth counter desk (z = -5.6)
+    // Overhead cold-storage coolant pipe runs along the ceiling (y = 3.06m)
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.045, 0.045, 15.6, 8), {
+      pos: [1.52, 3.08, 0],
+      rot: [Math.PI * 0.5, 0, 0],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.032, 0.032, 15.6, 8), {
+      pos: [1.34, 3.12, 0],
+      rot: [Math.PI * 0.5, 0, 0],
+    }),
+    // Vertical coolant drop pipe into the 12-locker refrigeration manifold
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.04, 0.04, 0.96, 8), {
+      pos: [1.58, 2.62, -3.1],
+    }),
+    // Clerk booth counter desk (z = -5.6) + stainless teacup & archival ledger stack
     prepareSiteMergedPart(new THREE.BoxGeometry(3.6, 1.02, 0.65), {
       pos: [0, 0.51, -5.6],
     }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.042, 0.036, 0.095, 8), {
+      pos: [-0.62, 1.06, -5.48],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.34, 0.11, 0.26), {
+      pos: [-1.18, 1.07, -5.54],
+      rot: [0, 0.16, 0],
+    }),
   ];
+  // 12 Individual 3D Locker Pull Handles, Latch Escutcheons & Vent Louvres across the 6×2 Locker Bank
+  for (let col = 0; col < 6; col++) {
+    for (let row = 0; row < 2; row++) {
+      const lz = -2.6 + col * 1.2;
+      const ly = row === 0 ? 1.58 : 0.62;
+      steelParts.push(
+        // Protruding D-handle pull & latch plate on each locker door
+        prepareSiteMergedPart(new THREE.BoxGeometry(0.045, 0.14, 0.03), {
+          pos: [1.43, ly, lz + 0.36],
+        }),
+        prepareSiteMergedPart(new THREE.BoxGeometry(0.02, 0.2, 0.07), {
+          pos: [1.45, ly, lz + 0.36],
+        }),
+        // Upper ventilation louvre strip
+        prepareSiteMergedPart(new THREE.BoxGeometry(0.02, 0.08, 0.42), {
+          pos: [1.45, ly + 0.26, lz],
+        })
+      );
+    }
+  }
   roomRoot.add(
     mergeSiteParts('MortuarySteelLockersAndGurney', steelParts, steelMat, {
       castShadow: true,
@@ -165,9 +265,26 @@ export function buildMortuaryScene(
     lockerFrontMat
   );
   lockerFace.name = 'MortuaryLockerFaceplate1To12';
-  lockerFace.position.set(1.46, 1.05, 0.4);
+  lockerFace.position.set(1.46, 1.08, 0.4);
   lockerFace.rotation.y = -Math.PI * 0.5;
   roomRoot.add(lockerFace);
+
+  // Authentic Gandhi Hospital Mortuary Ward C Enamel Wall Plaque on West Wall (x = -2.21, y = 1.78, z = 2.6)
+  const wardSignTex = trackTex(createSiteExhibitTexture('mortuary_ward_signage'));
+  const wardSignMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: wardSignTex,
+      roughness: 0.42,
+      metalness: 0.25,
+    })
+  );
+  const wardSignMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.04, 0.72, 0.92),
+    wardSignMat
+  );
+  wardSignMesh.name = 'GandhiHospitalMortuaryWardSignage';
+  wardSignMesh.position.set(-2.22, 1.78, 2.6);
+  roomRoot.add(wardSignMesh);
 
   // Physically pull-out Locker #07 Drawer Tray + Intake Bag + Size 7 Rubber Chappal!
   const locker07Drawer = new THREE.Group();
@@ -201,10 +318,39 @@ export function buildMortuaryScene(
   locker07Drawer.add(locker07SteelMesh, chappalMesh);
   roomRoot.add(locker07Drawer);
 
-  // Wire-mesh night clerk booth divider & flickering fluorescent ceiling fixture
+  // Wire-mesh night clerk booth divider, floor drainage grates, ceiling pipe brackets & fluorescent fixture
   const boothWireParts: THREE.BufferGeometry[] = [
     prepareSiteMergedPart(new THREE.BoxGeometry(3.6, 0.08, 0.08), {
       pos: [0, 2.35, -5.6],
+    }),
+    // Horizontal cross-bars on Narsing's security grille + pass-through transaction window frame
+    prepareSiteMergedPart(new THREE.BoxGeometry(3.6, 0.035, 0.035), {
+      pos: [0, 1.48, -5.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(3.6, 0.035, 0.035), {
+      pos: [0, 1.92, -5.6],
+    }),
+    // Recessed cast-iron floor drainage grates in the mortuary wash corridor
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.44, 0.015, 0.44), {
+      pos: [-0.25, 0.008, -2.1],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.44, 0.015, 0.44), {
+      pos: [-0.25, 0.008, 3.4],
+    }),
+    // Wall key-rack board & electrical conduit junction box inside Narsing's booth
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.68, 0.48, 0.05), {
+      pos: [-1.15, 1.72, -7.92],
+    }),
+    // Gooseneck desk lamp arm & hood over Narsing's register counter
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.08, 0.09, 0.04, 8), {
+      pos: [0.05, 1.04, -5.75],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.015, 0.015, 0.46, 6), {
+      pos: [0.05, 1.26, -5.75],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.06, 0.12, 0.1, 8), {
+      pos: [0.05, 1.48, -5.66],
+      rot: [0.35, 0, 0],
     }),
   ];
   for (let bx = -1.6; bx <= 1.6; bx += 0.4) {
@@ -214,10 +360,22 @@ export function buildMortuaryScene(
       })
     );
   }
-  // Fluorescent tube housing on ceiling
+  // Ceiling pipe support brackets along the 16m corridor
+  for (let pz = -6.0; pz <= 6.0; pz += 3.0) {
+    boothWireParts.push(
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.32, 0.24, 0.04), {
+        pos: [1.43, 3.18, pz],
+      })
+    );
+  }
+  // Fluorescent tube housing & electrical conduit on ceiling
   boothWireParts.push(
     prepareSiteMergedPart(new THREE.BoxGeometry(0.22, 0.08, 1.8), {
       pos: [0, 3.24, 0.2],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.016, 0.016, 15.6, 6), {
+      pos: [0, 3.27, 0],
+      rot: [Math.PI * 0.5, 0, 0],
     })
   );
   roomRoot.add(
@@ -359,7 +517,7 @@ export function buildMortuaryScene(
   register(
     registerBookMesh,
     'mortuary_register_narsing',
-    '[E] Bribe Narsing (₹500) & Read Mortuary Register',
+    '[E] Mortuary Register — Bribe Narsing (₹500) & Read',
     'Unlock 3 Recent "11:42" Deaths',
     () => {
       if (!registerUnlocked) {
@@ -393,7 +551,7 @@ export function buildMortuaryScene(
   register(
     locker07Drawer,
     'mortuary_locker_07',
-    '[E] Pull Open Body Locker #07',
+    '[E] Body Locker #07 — Pull Open Steel Tray',
     'Unclaimed 1997 Intake Bag · Size 7 Rubber Chappal',
     () => {
       locker07Open = !locker07Open;
@@ -402,7 +560,7 @@ export function buildMortuaryScene(
           id: 'site2_locker07_size7_chappal',
           title: 'Locker #07 · Size 7 Chappal',
           subtitle: 'Contradicts Keshav\'s Size 10 ID',
-          category: 'evidence' as 'dossier',
+          category: 'dossier',
           backNote:
             'Inside Locker #07\'s unclaimed 1997 intake bag sits the sole unburned personal item: a worn Size 7 Rubber Chappal — directly contradicting Keshav Rao\'s 6\'1", Size 10 Railway ID!',
         });
@@ -417,7 +575,7 @@ export function buildMortuaryScene(
   register(
     exitDoorMesh,
     'site_return_dispatch_map',
-    '[E] Exit Mortuary Annex (Dispatch Map)',
+    '[E] Mortuary Exit Door — Open Dispatch Map',
     'Return to Bureau 13 HQ or Travel',
     () => {
       callbacks?.onReturnToDispatch?.();
@@ -464,20 +622,77 @@ export function buildMortuaryScene(
     locker07SlideM += (targetSlide - locker07SlideM) * (1 - Math.exp(-9 * step));
     locker07Drawer.position.x = 1.48 - locker07SlideM;
 
-    // Nervous night clerk Narsing idle head glances
+    // Nervous night clerk Narsing idle head glances, proximity eye-contact, blackout flinch & camera shutter reaction
+    let targetNarsingYaw = Math.sin(elapsedSec * 1.4) * 0.42;
+    let targetNarsingPitch = -0.05;
+    const playerDx = ctx.playerPosition[0] - narsingAvatar.root.position.x;
+    const playerDz = ctx.playerPosition[2] - narsingAvatar.root.position.z;
+    const playerDist = Math.hypot(playerDx, playerDz);
+
+    if (narsingPhotoReactTimer > 0) {
+      narsingPhotoReactTimer = Math.max(0, narsingPhotoReactTimer - step);
+      const dx = lastShutterPos[0] - narsingAvatar.root.position.x;
+      const dz = lastShutterPos[2] - narsingAvatar.root.position.z;
+      const desiredWorldYaw = Math.atan2(dx, dz);
+      const relYaw = desiredWorldYaw - narsingAvatar.root.rotation.y;
+      targetNarsingYaw = Math.max(-0.85, Math.min(0.85, relYaw));
+      targetNarsingPitch = 0.08;
+    } else if (playerDist < 3.6) {
+      const desiredWorldYaw = Math.atan2(playerDx, playerDz);
+      const relYaw = desiredWorldYaw - narsingAvatar.root.rotation.y;
+      targetNarsingYaw = Math.max(-0.78, Math.min(0.78, relYaw));
+      targetNarsingPitch = -0.03;
+    }
+
     narsingAnimator.update({
       dtSec: step,
       horizontalSpeedMps: 0,
-      crouching: false,
+      crouching: narsingPhotoReactTimer > 1.8 || blackoutActive,
       sprinting: false,
-      lookYawOffsetRad: Math.sin(elapsedSec * 1.4) * 0.42,
-      lookPitchRad: -0.05,
+      lookYawOffsetRad: targetNarsingYaw,
+      lookPitchRad: targetNarsingPitch,
       aimingTool: false,
+      gesturePose:
+        narsingPhotoReactTimer > 0
+          ? 'camera_recoil'
+          : blackoutActive
+            ? 'phone_alert'
+            : playerDist < 3.0
+              ? 'conversing'
+              : 'checking_archive',
+      voiceVolume01:
+        playerDist < 2.8 && !blackoutActive
+          ? 0.25 + 0.2 * Math.sin(elapsedSec * 9.0)
+          : 0,
       reducedMotion: ctx.reducedMotion,
     });
   };
 
+  let narsingPhotoReactTimer = 0;
+  const lastShutterPos: [number, number, number] = [0, 1.5, 4.5];
+  const handleCameraShutter = (ev: Event) => {
+    const detail = (ev as CustomEvent<{
+      readonly position?: readonly [number, number, number];
+      readonly locationId?: string;
+    }>).detail;
+    if (!detail || (detail.locationId && detail.locationId !== 'mortuary_annex')) {
+      return;
+    }
+    if (detail.position) {
+      lastShutterPos[0] = detail.position[0];
+      lastShutterPos[1] = detail.position[1];
+      lastShutterPos[2] = detail.position[2];
+    }
+    narsingPhotoReactTimer = 2.6;
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('bureau:camera_shutter', handleCameraShutter);
+  }
+
   const dispose = (): void => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('bureau:camera_shutter', handleCameraShutter);
+    }
     detectiveAvatar.dispose();
     narsingAvatar.dispose();
     roomRoot.traverse((obj) => {

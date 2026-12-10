@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { StudioWsClient } from '../../../services/wsClient.ts';
 import {
+  BUREAU_MAX_SYNC_PHOTO_DATA_URL_CHARS,
   type BureauAccusationPins,
   type BureauEventServerMessage,
   type BureauEvidenceCategory,
   type BureauLocationIdProtocol,
+  type BureauPinFlag,
   type BureauPlayerPublicState,
   type BureauRole,
   type BureauStateServerMessage,
@@ -172,22 +174,70 @@ export class BureauNetClient {
   }
 
   public sendCorkboardPin(payload: {
+    readonly action?:
+      | 'upsert'
+      | 'remove'
+      | 'unpin'
+      | 'restore'
+      | 'undo'
+      | 'redo';
     readonly pinId: string;
     readonly title?: string;
     readonly subtitle?: string;
+    readonly description?: string;
     readonly category?: BureauEvidenceCategory;
     readonly backNote?: string;
-    readonly u: number;
-    readonly vCoord: number;
+    readonly dataUrl?: string;
+    readonly locationId?: BureauLocationIdProtocol;
+    readonly subjectTag?: string;
+    readonly capturedBy?: string;
+    readonly capturedAtLabel?: string;
+    readonly zoomLabel?: string;
+    readonly flag?: BureauPinFlag;
+    readonly u?: number;
+    readonly vCoord?: number;
   }): void {
+    const safeDataUrl =
+      payload.dataUrl &&
+      payload.dataUrl.length <= BUREAU_MAX_SYNC_PHOTO_DATA_URL_CHARS &&
+      /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(payload.dataUrl)
+        ? payload.dataUrl
+        : undefined;
     this.wsClient?.sendBureauMessage({
       t: 'bureau:corkboard_pin',
-      ...payload,
+      ...(payload.action !== undefined ? { action: payload.action } : {}),
+      pinId: payload.pinId,
+      ...(payload.title !== undefined ? { title: payload.title } : {}),
+      ...(payload.subtitle !== undefined ? { subtitle: payload.subtitle } : {}),
+      ...(payload.description !== undefined
+        ? { description: payload.description }
+        : {}),
+      ...(payload.category !== undefined ? { category: payload.category } : {}),
+      ...(payload.backNote !== undefined ? { backNote: payload.backNote } : {}),
+      ...(safeDataUrl ? { dataUrl: safeDataUrl } : {}),
+      ...(payload.locationId !== undefined
+        ? { locationId: payload.locationId }
+        : {}),
+      ...(payload.subjectTag !== undefined
+        ? { subjectTag: payload.subjectTag }
+        : {}),
+      ...(payload.capturedBy !== undefined
+        ? { capturedBy: payload.capturedBy }
+        : {}),
+      ...(payload.capturedAtLabel !== undefined
+        ? { capturedAtLabel: payload.capturedAtLabel }
+        : {}),
+      ...(payload.zoomLabel !== undefined
+        ? { zoomLabel: payload.zoomLabel }
+        : {}),
+      ...(payload.flag !== undefined ? { flag: payload.flag } : {}),
+      ...(payload.u !== undefined ? { u: payload.u } : {}),
+      ...(payload.vCoord !== undefined ? { vCoord: payload.vCoord } : {}),
     });
   }
 
   public sendCorkboardLink(payload: {
-    readonly action: 'add' | 'remove';
+    readonly action: 'add' | 'remove' | 'update';
     readonly linkId?: string;
     readonly fromPinId: string;
     readonly toPinId: string;

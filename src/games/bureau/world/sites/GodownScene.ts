@@ -16,6 +16,7 @@ import {
   type BureauFieldSiteCallbacks,
   type BureauFieldSiteHandles,
   type BureauFieldSiteUpdateContext,
+  buildSecunderabadExteriorVista,
   createSiteExhibitTexture,
   mergeSiteParts,
   prepareSiteMergedPart,
@@ -64,7 +65,16 @@ export function buildGodownScene(
   const mats = engine.materialFactory;
   const tinMat = mats.getMaterial('brushed_oxidized_iron');
   const concreteMat = mats.getMaterial('wet_asphalt_puddles');
-  const crateMat = mats.getMaterial('worn_teak_floorboards');
+  const crateStencilTex = trackTex(
+    createSiteExhibitTexture('stenciled_freight_crate')
+  );
+  const crateMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: crateStencilTex,
+      roughness: 0.82,
+      metalness: 0.06,
+    })
+  );
   const keroseneMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#9B1C1C',
@@ -74,51 +84,133 @@ export function buildGodownScene(
   );
 
   // =========================================================================
-  // 1. 18m × 12m × 6m CORRUGATED-TIN RAILWAY WAREHOUSE
+  // 0. LAYERED PLATFORM 6 EXTERIOR VISTA & MONSOON SKY DOME (3 draw calls)
+  // =========================================================================
+  const exteriorVista = buildSecunderabadExteriorVista({
+    registerMaterial: trackMat,
+    preset: 'platform_godown',
+    skyRadius: 44,
+  });
+  // Rotate 180° so the Platform 6 canopy, distant railway signal aspects, catenary wires & skyline
+  // sit directly outside the open North loading bay doors (z < -6.0)
+  exteriorVista.rotation.y = Math.PI;
+  roomRoot.add(exteriorVista);
+
+  // =========================================================================
+  // 1. 18m × 12m × 6m CORRUGATED-TIN RAILWAY WAREHOUSE WITH STEEL ROOF TRUSSES
   // =========================================================================
   const aoBounds = {
     floorY: 0,
     ceilingY: 6.0,
     roomHalfWidth: 9.0,
     roomHalfDepth: 6.0,
-    minCreaseFactor: 0.42,
+    minCreaseFactor: 0.4,
   };
   const warehouseTinParts: THREE.BufferGeometry[] = [
-    // East, West, South corrugated tin walls
-    prepareSiteMergedPart(new THREE.PlaneGeometry(12.0, 6.0), {
-      pos: [9.0, 3.0, 0],
-      rot: [0, -Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(12.0, 6.0), {
-      pos: [-9.0, 3.0, 0],
-      rot: [0, Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(18.0, 6.0), {
-      pos: [0, 3.0, 6.0],
-      rot: [0, Math.PI, 0],
-    }, aoBounds),
+    // East, West, South corrugated tin walls (subdivided for baked corner AO)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(12.0, 6.0, 8, 4),
+      {
+        pos: [9.0, 3.0, 0],
+        rot: [0, -Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(12.0, 6.0, 8, 4),
+      {
+        pos: [-9.0, 3.0, 0],
+        rot: [0, Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(18.0, 6.0, 10, 4),
+      {
+        pos: [0, 3.0, 6.0],
+        rot: [0, Math.PI, 0],
+      },
+      aoBounds
+    ),
     // North loading-bay wall framing wide open monsoon bay doors (x ∈ [-3.2, +3.2] open!)
-    prepareSiteMergedPart(new THREE.PlaneGeometry(5.8, 6.0), {
-      pos: [-6.1, 3.0, -6.0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(5.8, 6.0), {
-      pos: [6.1, 3.0, -6.0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(6.4, 1.8), {
-      pos: [0, 5.1, -6.0],
-    }, aoBounds),
-    // Overhead corrugated roof + steel roof trusses
-    prepareSiteMergedPart(new THREE.PlaneGeometry(18.0, 12.0), {
-      pos: [0, 6.0, 0],
-      rot: [Math.PI * 0.5, 0, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.BoxGeometry(17.8, 0.22, 0.22), {
-      pos: [0, 5.85, -2.5],
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(5.8, 6.0, 4, 4),
+      {
+        pos: [-6.1, 3.0, -6.0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(5.8, 6.0, 4, 4),
+      {
+        pos: [6.1, 3.0, -6.0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(6.4, 1.8, 4, 2),
+      {
+        pos: [0, 5.1, -6.0],
+      },
+      aoBounds
+    ),
+    // Rolled-open heavy steel sliding loading bay doors & overhead track rail at z = -5.92
+    prepareSiteMergedPart(new THREE.BoxGeometry(7.2, 0.14, 0.14), {
+      pos: [0, 4.26, -5.9],
     }),
-    prepareSiteMergedPart(new THREE.BoxGeometry(17.8, 0.22, 0.22), {
-      pos: [0, 5.85, 2.5],
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.65, 4.18, 0.12), {
+      pos: [-3.95, 2.09, -5.88],
     }),
-    // Iron chair binding Inspector Pratap at center (x: 0, z: -0.4)
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.65, 4.18, 0.12), {
+      pos: [3.95, 2.09, -5.88],
+    }),
+    // Raised loading bay threshold kerb & recessed cast-iron storm drainage grates at z = -5.85
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.4, 0.08, 0.24), {
+      pos: [0, 0.04, -5.95],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.2, 0.03, 0.36), {
+      pos: [-1.8, 0.015, -5.62],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.2, 0.03, 0.36), {
+      pos: [1.8, 0.015, -5.62],
+    }),
+    // Overhead corrugated roof
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(18.0, 12.0, 10, 8),
+      {
+        pos: [0, 6.0, 0],
+        rot: [Math.PI * 0.5, 0, 0],
+      },
+      aoBounds
+    ),
+    // Longitudinal roof purlins
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.14, 0.14, 11.8), {
+      pos: [-4.5, 5.88, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.14, 0.14, 11.8), {
+      pos: [0, 5.9, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.14, 0.14, 11.8), {
+      pos: [4.5, 5.88, 0],
+    }),
+    // Exterior Platform 6 monsoon loading-bay canopy, stanchions & distant rail shed wall (0 extra draw calls)
+    prepareSiteMergedPart(new THREE.BoxGeometry(8.6, 0.16, 3.6), {
+      pos: [0, 4.35, -7.8],
+      rot: [0.1, 0, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.22, 4.3, 0.22), {
+      pos: [-3.9, 2.15, -9.3],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.22, 4.3, 0.22), {
+      pos: [3.9, 2.15, -9.3],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 5.2, 0.6), {
+      pos: [0, 2.6, -15.8],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 0.24, 2.2), {
+      pos: [0, 4.9, -14.6],
+    }),
+    // Iron chair binding Inspector Pratap at center (x: 0, z: -0.4) + braided sync wire to rig
     prepareSiteMergedPart(new THREE.BoxGeometry(0.56, 0.08, 0.56), {
       pos: [0, 0.48, -0.4],
     }),
@@ -137,7 +229,49 @@ export function buildGodownScene(
     prepareSiteMergedPart(new THREE.CylinderGeometry(0.025, 0.025, 0.48, 8), {
       pos: [0.24, 0.24, -0.64],
     }),
+    // Braided copper trigger wire linking Pratap's chair leg to the 1997 shutter-timer relay
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.68, 0.018, 0.018), {
+      pos: [0.46, 0.34, -0.36],
+      rot: [0, 0, 0.26],
+    }),
   ];
+
+  // 4 Full Structural Steel Roof Truss Frames + Wall I-Beam Stanchions & Diagonal Web Struts
+  for (const tz of [-4.2, -1.4, 1.4, 4.2]) {
+    warehouseTinParts.push(
+      // Horizontal lower tie chord across the 18m span
+      prepareSiteMergedPart(new THREE.BoxGeometry(17.8, 0.18, 0.18), {
+        pos: [0, 5.25, tz],
+      }),
+      // West & East vertical steel wall columns
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 6.0, 0.24), {
+        pos: [-8.86, 3.0, tz],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 6.0, 0.24), {
+        pos: [8.86, 3.0, tz],
+      }),
+      // Center king post & diagonal truss web bracing struts
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.14, 0.72, 0.14), {
+        pos: [0, 5.62, tz],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(4.4, 0.12, 0.12), {
+        pos: [-2.2, 5.6, tz],
+        rot: [0, 0, -0.16],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(4.4, 0.12, 0.12), {
+        pos: [2.2, 5.6, tz],
+        rot: [0, 0, 0.16],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(4.4, 0.12, 0.12), {
+        pos: [-6.6, 5.6, tz],
+        rot: [0, 0, 0.16],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(4.4, 0.12, 0.12), {
+        pos: [6.6, 5.6, tz],
+        rot: [0, 0, -0.16],
+      })
+    );
+  }
   roomRoot.add(
     mergeSiteParts('GodownCorrugatedTinAndChair', warehouseTinParts, tinMat, {
       castShadow: false,
@@ -145,18 +279,19 @@ export function buildGodownScene(
     })
   );
 
-  // Damp Concrete Warehouse Floor
+  // Damp Concrete Warehouse Floor + Exterior Platform 6 Loading Apron (0 extra draw calls)
   const floorMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(18.0, 12.0),
+    new THREE.PlaneGeometry(24.0, 23.0),
     concreteMat
   );
   floorMesh.name = 'GodownConcreteFloor';
   floorMesh.rotation.x = -Math.PI * 0.5;
+  floorMesh.position.set(0, 0, -5.0);
   floorMesh.receiveShadow = true;
   roomRoot.add(floorMesh);
 
   // =========================================================================
-  // 2. TOWERING STACKED WOODEN FREIGHT CRATES (Tense Sightlines + Exact Colliders)
+  // 2. TOWERING STACKED STENCILED WOODEN FREIGHT CRATES (Tense Sightlines + Exact Colliders)
   // =========================================================================
   const crateSpecs: readonly {
     readonly pos: readonly [number, number, number];
@@ -173,16 +308,31 @@ export function buildGodownScene(
   ];
   const crateParts: THREE.BufferGeometry[] = [];
   for (const c of crateSpecs) {
+    const [w, h, d] = c.size;
+    const [cx, cy, cz] = c.pos;
     crateParts.push(
-      prepareSiteMergedPart(
-        new THREE.BoxGeometry(c.size[0], c.size[1], c.size[2]),
-        { pos: c.pos }
-      )
+      prepareSiteMergedPart(new THREE.BoxGeometry(w, h, d), { pos: c.pos }),
+      // Raised timber top/bottom framing battens & shipping pallet base for 3D crate relief
+      prepareSiteMergedPart(new THREE.BoxGeometry(w + 0.08, 0.12, d + 0.08), {
+        pos: [cx, cy + h * 0.5 - 0.06, cz],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(w + 0.08, 0.14, d + 0.08), {
+        pos: [cx, cy - h * 0.5 + 0.07, cz],
+      })
     );
     physics.addStaticBox({
       center: c.pos,
-      halfExtents: [c.size[0] * 0.5, c.size[1] * 0.5, c.size[2] * 0.5],
+      halfExtents: [w * 0.5, h * 0.5, d * 0.5],
     });
+  }
+  // Coiled hemp binding ropes wrapped around Inspector Pratap's chair torso & wrists
+  for (const ry of [0.76, 0.92, 1.06]) {
+    crateParts.push(
+      prepareSiteMergedPart(
+        new THREE.CylinderGeometry(0.24, 0.24, 0.038, 10),
+        { pos: [0, ry, -0.42] }
+      )
+    );
   }
   roomRoot.add(
     mergeSiteParts('GodownToweringFreightCrates', crateParts, crateMat, {
@@ -371,7 +521,7 @@ export function buildGodownScene(
   register(
     pratapAvatar.root,
     'godown_inspector_pratap',
-    '[E] Question Bound Inspector Pratap',
+    '[E] Inspector Pratap — Question Bound Hostage',
     'Act III Climax Confession · Where Is Roll #09?',
     () => {
       pratapConfessed = true;
@@ -393,7 +543,7 @@ export function buildGodownScene(
   register(
     rigGroup,
     'godown_shutter_timer_rig',
-    '[E] Defuse 1997 Camera Shutter-Timer Rig',
+    '[E] 1997 Shutter-Timer Rig — Defuse Flare Relay',
     'Armed for 04:10 AM Express Vibration · Requires Solved Board',
     () => {
       const boardSolved = callbacks?.isBoardSolved ? callbacks.isBoardSolved() : false;
@@ -421,7 +571,7 @@ export function buildGodownScene(
   register(
     exitDoorMesh,
     'site_return_dispatch_map',
-    '[E] Exit Parcel Godown (Dispatch Map)',
+    '[E] Godown Loading Bay Exit — Open Dispatch Map',
     'Return to Bureau 13 HQ or Travel',
     () => {
       callbacks?.onReturnToDispatch?.();
@@ -453,20 +603,73 @@ export function buildGodownScene(
       flareGlowLight.intensity = 3.4 * flarePulse;
     }
 
-    // Bound Inspector Pratap terrified subtle struggle
+    // Bound Inspector Pratap terrified subtle struggle, proximity eye-contact & immediate camera shutter reaction
+    let pratapLookYaw = Math.sin(elapsedSec * 2.8) * 0.28;
+    let pratapLookPitch = 0.14;
+    const playerDx = ctx.playerPosition[0] - pratapAvatar.root.position.x;
+    const playerDz = ctx.playerPosition[2] - pratapAvatar.root.position.z;
+    const playerDist = Math.hypot(playerDx, playerDz);
+
+    if (pratapPhotoReactTimer > 0) {
+      pratapPhotoReactTimer = Math.max(0, pratapPhotoReactTimer - step);
+      const dx = lastShutterPos[0] - pratapAvatar.root.position.x;
+      const dz = lastShutterPos[2] - pratapAvatar.root.position.z;
+      const desiredYaw = Math.atan2(dx, dz) - pratapAvatar.root.rotation.y;
+      pratapLookYaw = Math.max(-0.85, Math.min(0.85, desiredYaw));
+      pratapLookPitch = 0.22;
+    } else if (playerDist < 4.2) {
+      const desiredYaw = Math.atan2(playerDx, playerDz) - pratapAvatar.root.rotation.y;
+      pratapLookYaw = Math.max(-0.82, Math.min(0.82, desiredYaw));
+      pratapLookPitch = shutterTimerDefused ? 0.04 : 0.16;
+    }
+
     pratapAnimator.update({
       dtSec: step,
       horizontalSpeedMps: 0,
       crouching: true,
       sprinting: false,
-      lookYawOffsetRad: Math.sin(elapsedSec * 2.8) * 0.28,
-      lookPitchRad: 0.14,
+      lookYawOffsetRad: pratapLookYaw,
+      lookPitchRad: pratapLookPitch,
       aimingTool: false,
+      gesturePose:
+        pratapPhotoReactTimer > 0
+          ? 'camera_recoil'
+          : !shutterTimerDefused && playerDist < 3.6
+            ? 'conversing'
+            : 'default',
+      voiceVolume01:
+        !shutterTimerDefused && playerDist < 3.6
+          ? 0.35 + 0.25 * Math.sin(elapsedSec * 11.0)
+          : 0,
       reducedMotion: ctx.reducedMotion,
     });
   };
 
+  let pratapPhotoReactTimer = 0;
+  const lastShutterPos: [number, number, number] = [0, 1.5, 4.0];
+  const handleCameraShutter = (ev: Event) => {
+    const detail = (ev as CustomEvent<{
+      readonly position?: readonly [number, number, number];
+      readonly locationId?: string;
+    }>).detail;
+    if (!detail || (detail.locationId && detail.locationId !== 'parcel_godown')) {
+      return;
+    }
+    if (detail.position) {
+      lastShutterPos[0] = detail.position[0];
+      lastShutterPos[1] = detail.position[1];
+      lastShutterPos[2] = detail.position[2];
+    }
+    pratapPhotoReactTimer = 2.6;
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('bureau:camera_shutter', handleCameraShutter);
+  }
+
   const dispose = (): void => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('bureau:camera_shutter', handleCameraShutter);
+    }
     detectiveAvatar.dispose();
     pratapAvatar.dispose();
     roomRoot.traverse((obj) => {

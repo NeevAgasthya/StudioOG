@@ -16,6 +16,11 @@ export interface InspectableEvidenceItem {
   readonly subtitle: string;
   readonly frontCaption: string;
   readonly backNote: string;
+  readonly description?: string;
+  readonly capturedAtLabel?: string;
+  readonly locationLabel?: string;
+  readonly subjectTag?: string;
+  readonly capturedBy?: string;
   readonly customFrontDataUrl?: string;
   readonly customFrontTexture?: THREE.Texture;
 }
@@ -133,6 +138,128 @@ function createEvidenceFaceTexture(
       ctx.font = '19px Georgia, serif';
       lines.forEach((ln, idx) => ctx.fillText(ln, 42, 174 + idx * 36));
     }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Loads a captured 4:3 photograph `dataUrl` into a tracked `THREE.CanvasTexture`
+ * (`SRGBColorSpace`) so the 3D Evidence Inspector displays the actual photograph
+ * instead of falling back to a beige text card. Headless-safe.
+ */
+function createPhotoDataUrlTexture(
+  dataUrl: string,
+  title: string,
+  subtitle: string
+): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array(4 * 4 * 4);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = 36;
+      data[i + 1] = 34;
+      data[i + 2] = 32;
+      data[i + 3] = 255;
+    }
+    const dt = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
+    dt.colorSpace = THREE.SRGBColorSpace;
+    dt.needsUpdate = true;
+    return dt;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 480;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#141417';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#D8C7A8';
+    ctx.font = 'bold 18px ui-monospace, monospace';
+    ctx.fillText(title.slice(0, 40), 28, 224);
+    ctx.fillStyle = '#9FB3A8';
+    ctx.font = '13px ui-monospace, monospace';
+    ctx.fillText(subtitle.slice(0, 52), 28, 252);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+
+  if (typeof Image !== 'undefined' && dataUrl.length > 0) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Cover-fit into exact 4:3 frame
+      const srcRatio = img.width / Math.max(1, img.height);
+      const dstRatio = canvas.width / canvas.height;
+      let sx = 0;
+      let sy = 0;
+      let sw = img.width;
+      let sh = img.height;
+      if (srcRatio > dstRatio) {
+        sw = img.height * dstRatio;
+        sx = (img.width - sw) * 0.5;
+      } else {
+        sh = img.width / dstRatio;
+        sy = (img.height - sh) * 0.5;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      tex.needsUpdate = true;
+    };
+    img.src = dataUrl;
+  }
+
+  return tex;
+}
+
+/**
+ * Renders the clean archival matte paper print backing (with preserved title & subtitle
+ * typography directly beneath the 4:3 photographic window).
+ */
+function createArchivalPrintFrameTexture(
+  title: string,
+  subtitle: string
+): THREE.Texture {
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array(4 * 4 * 4).fill(236);
+    const dt = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
+    dt.colorSpace = THREE.SRGBColorSpace;
+    dt.needsUpdate = true;
+    return dt;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 480;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#EFECE6';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = 'rgba(20, 20, 23, 0.16)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+
+    // Subtle recessed mount border where 4:3 photograph sits
+    ctx.fillStyle = '#141417';
+    ctx.fillRect(36, 28, 440, 330);
+
+    // Preserved descriptive caption printed cleanly beneath the photograph
+    ctx.fillStyle = '#141417';
+    ctx.font = 'bold 21px Inter, system-ui, sans-serif';
+    ctx.fillText(title.slice(0, 34), 38, 398);
+
+    ctx.fillStyle = '#4B463F';
+    ctx.font = '15px ui-monospace, monospace';
+    ctx.fillText(subtitle.slice(0, 46), 38, 428);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -378,33 +505,78 @@ export class BureauEvidenceInspector {
     }
 
     if (item.kind === 'polaroid_photo') {
-      const frameGeo = track(new THREE.BoxGeometry(0.24, 0.29, 0.008));
-      const frameMat = track(
-        new THREE.MeshStandardMaterial({ color: '#F0ECE2', roughness: 0.72 })
+      const frameTex = track(
+        createArchivalPrintFrameTexture(item.title, item.subtitle)
       );
-      grp.add(new THREE.Mesh(frameGeo, frameMat));
+      const frameGeo = track(new THREE.BoxGeometry(0.28, 0.262, 0.006));
+      const edgeMat = track(
+        new THREE.MeshStandardMaterial({ color: '#E4DFD4', roughness: 0.78 })
+      );
+      const frontMountMat = track(
+        new THREE.MeshStandardMaterial({ map: frameTex, roughness: 0.74 })
+      );
+      const backPaperMat = track(
+        new THREE.MeshStandardMaterial({ color: '#EAE4D7', roughness: 0.86 })
+      );
+      grp.add(
+        new THREE.Mesh(frameGeo, [
+          edgeMat,
+          edgeMat,
+          edgeMat,
+          edgeMat,
+          frontMountMat,
+          backPaperMat,
+        ])
+      );
 
       const frontTex =
         item.customFrontTexture ??
-        track(
-          createEvidenceFaceTexture(
-            item.title,
-            [item.frontCaption, item.subtitle],
-            'parchment'
-          )
-        );
+        (item.customFrontDataUrl
+          ? track(
+              createPhotoDataUrlTexture(
+                item.customFrontDataUrl,
+                item.title,
+                item.subtitle
+              )
+            )
+          : track(
+              createEvidenceFaceTexture(
+                item.title,
+                [item.frontCaption, item.subtitle],
+                'parchment'
+              )
+            ));
       const photoMat = track(
-        new THREE.MeshStandardMaterial({ map: frontTex, roughness: 0.42 })
+        new THREE.MeshStandardMaterial({
+          map: frontTex,
+          roughness: 0.36,
+          metalness: 0.04,
+        })
       );
-      const photoPlaneGeo = track(new THREE.PlaneGeometry(0.205, 0.205));
+      // Exact 4:3 rectangular photographic window (0.24m × 0.18m)
+      const photoPlaneGeo = track(new THREE.PlaneGeometry(0.24, 0.18));
       const photoMesh = new THREE.Mesh(photoPlaneGeo, photoMat);
-      photoMesh.position.set(0, 0.022, 0.005);
+      photoMesh.name = 'ArchivalPhoto4x3Window';
+      photoMesh.position.set(0, 0.025, 0.0038);
       grp.add(photoMesh);
+
+      const backLines: string[] = [];
+      if (item.capturedAtLabel || item.locationLabel) {
+        backLines.push(
+          [item.capturedAtLabel, item.locationLabel].filter(Boolean).join(' · ')
+        );
+      }
+      if (item.capturedBy) {
+        backLines.push(`Photographer: ${item.capturedBy}`);
+      }
+      const noteText = item.backNote || item.description || item.frontCaption;
+      const wrapped = noteText.match(/.{1,30}(\s|$)/g) ?? [noteText];
+      backLines.push(...wrapped);
 
       const backTex = track(
         createEvidenceFaceTexture(
-          'Back of Polaroid',
-          item.backNote.match(/.{1,30}(\s|$)/g) ?? [item.backNote],
+          'Reverse · Archival Print',
+          backLines.slice(0, 8),
           'polaroid_back'
         )
       );
@@ -412,10 +584,10 @@ export class BureauEvidenceInspector {
         new THREE.MeshStandardMaterial({ map: backTex, roughness: 0.85 })
       );
       const backMesh = new THREE.Mesh(
-        track(new THREE.PlaneGeometry(0.22, 0.27)),
+        track(new THREE.PlaneGeometry(0.264, 0.246)),
         backMat
       );
-      backMesh.position.set(0, 0, -0.005);
+      backMesh.position.set(0, 0, -0.0038);
       backMesh.rotation.y = Math.PI;
       grp.add(backMesh);
       return grp;

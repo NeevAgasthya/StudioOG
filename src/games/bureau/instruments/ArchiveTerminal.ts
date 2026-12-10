@@ -39,18 +39,18 @@ export const SECUNDERABAD_2004_REGISTRY: readonly ArchiveRegistryRecord[] = [
   {
     code: 'JM-LOCKER-07',
     category: 'mortuary_intake',
-    title: 'Jubilee Mortuary — Locker #07 Intake',
+    title: 'Gandhi Hospital Mortuary Annex — Locker #07 Intake',
     dateLabel: '15 AUG 1997',
-    statusTag: 'DISCREPANCY FLAGGED',
+    statusTag: 'BODY-SWAP DISCREPANCY',
     summary:
-      'Remains recovered from Yard 4 derailment rubble were logged as an "Unidentified Vagrant" under Inspector Pratap\'s seal, yet physical measurements match Keshav Rao identically.',
+      'Inspector Pratap\'s official cover sheet claimed Locker #07 held Keshav Rao\'s 6\'1" (Size 10 boot) profile, yet the coroner\'s physical tray addendum recovered a scorched Size 7 Rubber Chappal — proving the body in Locker #07 was actually Subba Rao.',
     forensicFields: [
-      { label: 'Locker Slot', value: 'Jubilee Mortuary · Locker #07' },
-      { label: 'Logged Height', value: '6\'1" (185 cm)' },
-      { label: 'Footwear', value: 'Size 10 Railway Issue Leather Boot' },
+      { label: 'Locker Slot', value: 'Gandhi Hospital Mortuary Annex · Locker #07' },
+      { label: 'Pratap Falsified Cover Tag', value: '6\'1" (185 cm) · Size 10 Boot (Keshav Profile)' },
+      { label: 'Coroner Physical Addendum', value: 'Size 7 Rubber Chappal (24.5 cm — Subba Rao)' },
       { label: 'Countersigned By', value: 'Inspector Pratap (RPF)' },
     ],
-    keywords: ['locker 7', 'locker #07', 'mortuary', 'jubilee', 'body', 'keshav', '6\'1', 'size 10', 'boot', 'pratap'],
+    keywords: ['locker 7', 'locker #07', 'mortuary', 'gandhi', 'jubilee', 'body', 'keshav', 'subba rao', 'size 7', 'chappal', '6\'1', 'size 10', 'boot', 'pratap'],
   },
   {
     code: 'Y4-MAN-1997',
@@ -91,14 +91,14 @@ export const SECUNDERABAD_2004_REGISTRY: readonly ArchiveRegistryRecord[] = [
     dateLabel: '19 NOV 2001',
     statusTag: 'INTERNAL INTERCOM',
     summary:
-      'Building superintendent ledger confirms Room 13\'s previous tenant was Subba Rao, who wired Red Line 2 directly to the upper-floor attic utility closet (Extension #102).',
+      'Building superintendent ledger confirms Room 13\'s previous tenant was Subba Rao, who wired Red Line 2 directly to the ground-floor intercom box & attic utility loop (Extension #102) inside the same building.',
     forensicFields: [
       { label: 'Previous Tenant', value: 'Subba Rao' },
-      { label: 'Red Line 2 Wiring', value: 'Internal Building Intercom (Ext #102 — Upper Floor)' },
+      { label: 'Red Line 2 Wiring', value: 'Internal Building Intercom (Ground-Floor Box / Ext #102)' },
       { label: 'Leftover Property', value: '1 Dusty Storage Carton ("Prev. Tenant — Room 13")' },
       { label: 'Acoustic Note', value: 'Shared north shaft facing Secunderabad crossing bell' },
     ],
-    keywords: ['subba rao', 'room 13', 'tenant', 'line 2', 'intercom', 'box', 'cardboard', 'upper floor', 'building'],
+    keywords: ['subba rao', 'room 13', 'tenant', 'line 2', 'intercom', 'box', 'cardboard', 'ground-floor', 'upper floor', 'building'],
   },
   {
     code: 'MINT-DR-09',

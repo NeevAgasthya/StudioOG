@@ -152,7 +152,8 @@ export class BureauSiteManager {
         detectiveAnimator: office.detectiveAnimator,
         officeHandles: office,
         fieldSiteHandles: null,
-        update: (dtSec, ctx) => office.update(dtSec, ctx.reducedMotion),
+        update: (dtSec, ctx) =>
+          office.update(dtSec, ctx.reducedMotion, ctx.playerPosition),
         dispose: () => office.dispose(),
       };
     } else {

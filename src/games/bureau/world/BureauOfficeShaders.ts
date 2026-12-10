@@ -68,26 +68,35 @@ export function createRaindropWindowMaterial(): THREE.ShaderMaterial {
         float t = uTime;
         float layerA = rainLayer(vUv, 26.0, 0.42, t);
         float layerB = rainLayer(vUv + vec2(0.17, 0.31), 42.0, 0.28, t * 0.85);
-        float streaks = clamp((layerA * 0.8 + layerB * 0.55) * uRainIntensity, 0.0, 1.0);
+        float layerC = rainLayer(vUv + vec2(0.41, 0.63), 68.0, 0.14, t * 0.55);
+        float streaks = clamp((layerA * 0.78 + layerB * 0.54 + layerC * 0.32) * uRainIntensity, 0.0, 1.0);
+
+        // Mullion shadow crossbars (3x2 colonial window grid) so droplets gather along muntins
+        float mullionX = smoothstep(0.018, 0.004, min(abs(vUv.x - 0.333), abs(vUv.x - 0.666)));
+        float mullionY = smoothstep(0.022, 0.005, abs(vUv.y - 0.5));
+        float mullionBead = clamp(mullionX + mullionY, 0.0, 1.0) * 0.35;
 
         // Condensation mist near glass perimeter
         vec2 edge = min(vUv, 1.0 - vUv);
-        float borderFog = smoothstep(0.14, 0.0, min(edge.x, edge.y));
+        float borderFog = smoothstep(0.15, 0.0, min(edge.x, edge.y));
 
         // Refracted warm sodium streetlamp glow concentrated on the upper-right exterior
-        vec2 lampCenter = vec2(0.66, 0.54) + vec2(streaks * 0.04, -streaks * 0.06);
-        float lampHalo = exp(-dot(vUv - lampCenter, vUv - lampCenter) * 7.5);
+        vec2 lampCenter = vec2(0.66, 0.54) + vec2(streaks * 0.045, -streaks * 0.065);
+        float lampHalo = exp(-dot(vUv - lampCenter, vUv - lampCenter) * 7.2);
 
         // Subtle match-flame orange glint toward left-lower tea stall sightline
         vec2 matchCenter = vec2(0.38, 0.32);
-        float matchGlint = exp(-dot(vUv - matchCenter, vUv - matchCenter) * 28.0) * (0.75 + 0.25 * sin(t * 11.0));
+        float matchGlint = exp(-dot(vUv - matchCenter, vUv - matchCenter) * 26.0) * (0.76 + 0.24 * sin(t * 11.0));
 
-        vec3 glassColor = uNightTint * 0.85;
-        glassColor += uSodiumColor * (lampHalo * 0.42 + streaks * (0.28 + lampHalo * 0.55));
-        glassColor += vec3(0.88, 0.46, 0.18) * matchGlint * (0.35 + streaks * 0.45);
-        glassColor += vec3(0.62, 0.70, 0.66) * borderFog * 0.16;
+        // Rivulet edge specular glint
+        float rivuletSpec = pow(streaks, 2.2) * (0.45 + lampHalo * 0.65);
 
-        float alpha = clamp(0.18 + borderFog * 0.28 + streaks * 0.36 + lampHalo * 0.08, 0.14, 0.76);
+        vec3 glassColor = uNightTint * 0.84;
+        glassColor += uSodiumColor * (lampHalo * 0.44 + streaks * (0.30 + lampHalo * 0.58) + rivuletSpec * 0.24);
+        glassColor += vec3(0.90, 0.48, 0.18) * matchGlint * (0.38 + streaks * 0.48);
+        glassColor += vec3(0.62, 0.70, 0.66) * (borderFog * 0.17 + mullionBead * 0.12);
+
+        float alpha = clamp(0.19 + borderFog * 0.28 + streaks * 0.38 + lampHalo * 0.08 + mullionBead * 0.15, 0.15, 0.78);
         gl_FragColor = vec4(glassColor, alpha);
       }
     `,

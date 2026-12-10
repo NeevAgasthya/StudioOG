@@ -35,11 +35,12 @@ const VOLUMETRIC_CONE_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec3 viewDir = normalize(vViewPosition);
     // Grazing-angle Fresnel falloff so cone edges never look hard-cut
-    float fresnel = pow(abs(dot(normalize(vNormalView), viewDir)), 1.65);
-    // Smooth near-camera fade and far axial attenuation
-    float nearFade = smoothstep(0.02, 0.24, vAxialProgress);
-    float farFade = pow(1.0 - vAxialProgress, 1.55);
-    float alpha = uOpacity * fresnel * nearFade * farFade;
+    float fresnel = pow(abs(dot(normalize(vNormalView), viewDir)), 1.75);
+    // Smooth near-camera fade (avoids harsh intersection when close to desks/walls) and far axial attenuation
+    float nearFade = smoothstep(0.04, 0.28, vAxialProgress);
+    float farFade = pow(1.0 - vAxialProgress, 1.6);
+    float dustHaze = 0.92 + 0.08 * sin(vAxialProgress * 18.0);
+    float alpha = uOpacity * fresnel * nearFade * farFade * dustHaze;
     gl_FragColor = vec4(uColor, alpha);
   }
 `;

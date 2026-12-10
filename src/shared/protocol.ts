@@ -197,8 +197,26 @@ export const BureauEvidenceCategorySchema = z.enum([
   'audio',
   'registry',
   'darkroom',
+  'note',
 ]);
 export type BureauEvidenceCategory = z.infer<typeof BureauEvidenceCategorySchema>;
+
+export const BureauPinFlagSchema = z.enum([
+  'unreviewed',
+  'key_lead',
+  'contradiction',
+  'verified',
+]);
+export type BureauPinFlag = z.infer<typeof BureauPinFlagSchema>;
+
+export const BUREAU_MAX_SYNC_PHOTO_DATA_URL_CHARS = 24_000;
+export const BureauPhotoDataUrlSchema = z
+  .string()
+  .max(BUREAU_MAX_SYNC_PHOTO_DATA_URL_CHARS)
+  .refine(
+    (val) => /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(val),
+    'Invalid Bureau photo data URL format'
+  );
 
 export const BureauVoiceModeSchema = z.enum(['spatial_radio', 'always_room']);
 export type BureauVoiceMode = z.infer<typeof BureauVoiceModeSchema>;
@@ -607,17 +625,38 @@ export const BureauInteractClientMessageSchema = z
   })
   .strict();
 
+export const BureauCorkboardPinActionSchema = z.enum([
+  'upsert',
+  'remove',
+  'unpin',
+  'restore',
+  'undo',
+  'redo',
+]);
+export type BureauCorkboardPinAction = z.infer<
+  typeof BureauCorkboardPinActionSchema
+>;
+
 export const BureauCorkboardPinClientMessageSchema = z
   .object({
     v: z.literal(PROTOCOL_VERSION),
     t: z.literal('bureau:corkboard_pin'),
+    action: BureauCorkboardPinActionSchema.optional(),
     pinId: z.string().min(1).max(64),
     title: z.string().min(1).max(96).optional(),
-    subtitle: z.string().min(1).max(96).optional(),
+    subtitle: z.string().max(96).optional(),
+    description: z.string().max(320).optional(),
     category: BureauEvidenceCategorySchema.optional(),
     backNote: z.string().max(240).optional(),
-    u: z.number().finite().min(0.05).max(0.95),
-    vCoord: z.number().finite().min(0.08).max(0.92),
+    dataUrl: BureauPhotoDataUrlSchema.optional(),
+    locationId: BureauLocationIdSchema.optional(),
+    subjectTag: z.string().min(1).max(64).optional(),
+    capturedBy: z.string().min(1).max(48).optional(),
+    capturedAtLabel: z.string().min(1).max(48).optional(),
+    zoomLabel: z.string().min(1).max(24).optional(),
+    flag: BureauPinFlagSchema.optional(),
+    u: z.number().finite().min(0.05).max(0.95).optional(),
+    vCoord: z.number().finite().min(0.08).max(0.92).optional(),
   })
   .strict();
 
@@ -625,7 +664,7 @@ export const BureauCorkboardLinkClientMessageSchema = z
   .object({
     v: z.literal(PROTOCOL_VERSION),
     t: z.literal('bureau:corkboard_link'),
-    action: z.enum(['add', 'remove']),
+    action: z.enum(['add', 'remove', 'update']),
     linkId: z.string().min(1).max(64).optional(),
     fromPinId: z.string().min(1).max(64),
     toPinId: z.string().min(1).max(64),
@@ -1007,10 +1046,18 @@ export const BureauSyncedPinSchema = z
     id: z.string(),
     title: z.string(),
     subtitle: z.string(),
+    description: z.string().optional(),
     category: BureauEvidenceCategorySchema,
     u: z.number(),
     vCoord: z.number(),
     backNote: z.string().optional(),
+    dataUrl: BureauPhotoDataUrlSchema.optional(),
+    locationId: BureauLocationIdSchema.optional(),
+    subjectTag: z.string().optional(),
+    capturedBy: z.string().optional(),
+    capturedAtLabel: z.string().optional(),
+    zoomLabel: z.string().optional(),
+    flag: BureauPinFlagSchema.optional(),
     pinnedByPlayerId: z.string(),
   })
   .strict();
@@ -1046,6 +1093,7 @@ export const BureauEvidenceStateSchema = z
   .object({
     discoveredClueIds: z.array(z.string()),
     pins: z.array(BureauSyncedPinSchema),
+    unpinnedPins: z.array(BureauSyncedPinSchema).optional(),
     links: z.array(BureauSyncedLinkSchema),
     roll09Unlocked: z.boolean(),
     rupeesBalance: z.number().int().nonnegative(),

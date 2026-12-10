@@ -17,6 +17,8 @@ import {
   type BureauFieldSiteCallbacks,
   type BureauFieldSiteHandles,
   type BureauFieldSiteUpdateContext,
+  buildDetailedRaincoatWatcherParts,
+  buildSecunderabadExteriorVista,
   createSiteExhibitTexture,
   mergeSiteParts,
   prepareSiteMergedPart,
@@ -77,12 +79,29 @@ export function buildSignalCabinScene(
   const rainWindowMat = trackMat(createRaindropWindowMaterial());
 
   // =========================================================================
+  // 0. LAYERED SECUNDERABAD YARD 4 EXTERIOR VISTA & MONSOON SKY DOME (3 draw calls)
+  // =========================================================================
+  roomRoot.add(
+    buildSecunderabadExteriorVista({
+      registerMaterial: trackMat,
+      preset: 'signal_yard',
+      skyRadius: 42,
+    })
+  );
+
+  // =========================================================================
   // 1. ELEVATED BRICK SIGNAL CABIN (6m W × 5m D, floor at y = +3.2m)
   // =========================================================================
   const brickParts: THREE.BufferGeometry[] = [
-    // Ground brick piers supporting elevated cabin
+    // Ground brick piers supporting elevated cabin + stone plinth & masonry corner quoins
     prepareSiteMergedPart(new THREE.BoxGeometry(6.0, 3.2, 5.0), {
       pos: [0, 1.6, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.28, 0.28, 5.28), {
+      pos: [0, 0.14, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.22, 0.18, 5.22), {
+      pos: [0, 3.18, 0],
     }),
     // Cabin lower wainscot perimeter walls (y: 3.2 -> 4.25m, doorway on east wall z ∈ [0.6, 1.8])
     prepareSiteMergedPart(new THREE.BoxGeometry(6.0, 1.05, 0.22), {
@@ -97,7 +116,7 @@ export function buildSignalCabinScene(
     prepareSiteMergedPart(new THREE.BoxGeometry(0.22, 1.05, 3.0), {
       pos: [3.0, 3.725, -1.0],
     }),
-    // Upper corner brick pillars
+    // Upper corner brick pillars & stone window sill / lintel bands
     prepareSiteMergedPart(new THREE.BoxGeometry(0.35, 3.0, 0.35), {
       pos: [-2.85, 4.7, -2.35],
     }),
@@ -110,9 +129,29 @@ export function buildSignalCabinScene(
     prepareSiteMergedPart(new THREE.BoxGeometry(0.35, 3.0, 0.35), {
       pos: [2.85, 4.7, 2.35],
     }),
-    // Pitched roof eaves slab
+    // Pitched roof eaves slab & ridge cap
     prepareSiteMergedPart(new THREE.BoxGeometry(6.6, 0.28, 5.6), {
       pos: [0, 6.24, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.7, 0.18, 1.4), {
+      pos: [0, 6.44, 0],
+    }),
+    // Raised Crushed-Gravel Ballast Beds beneath Main Track (z = -6.5) & Diverted Track 4 (z = -9.2)
+    prepareSiteMergedPart(new THREE.BoxGeometry(26.0, 0.08, 2.5), {
+      pos: [0, 0.02, -6.5],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(26.0, 0.08, 2.5), {
+      pos: [0, 0.02, -9.2],
+    }),
+    // Distant Secunderabad Yard 4 masonry retaining embankment & boundary walls (0 extra draw calls)
+    prepareSiteMergedPart(new THREE.BoxGeometry(34.0, 2.6, 0.6), {
+      pos: [0, 1.3, -12.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(9.0, 4.4, 1.4), {
+      pos: [-10.5, 2.2, -13.4],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(10.0, 4.8, 1.4), {
+      pos: [10.2, 2.4, -13.4],
     }),
   ];
   roomRoot.add(
@@ -137,12 +176,25 @@ export function buildSignalCabinScene(
     prepareSiteMergedPart(new THREE.BoxGeometry(0.08, 0.74, 0.76), {
       pos: [-0.78, 3.58, 0.85],
     }),
+    // Signalman's wooden stool & wall timetable shelf
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.2, 0.22, 0.05, 10), {
+      pos: [-1.5, 3.66, 1.38],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.05, 0.07, 0.44, 8), {
+      pos: [-1.5, 3.42, 1.38],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.4, 0.05, 0.26), {
+      pos: [-1.5, 4.85, 2.34],
+    }),
   ];
-  // Wooden railway sleepers across 24m of tracks (x ∈ [-12, +12], z = -6.5)
+  // Wooden railway sleepers across 24m of dual tracks (x ∈ [-12, +12], z = -6.5 & z = -9.2)
   for (let sx = -12; sx <= 12; sx += 0.8) {
     woodParts.push(
       prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 0.08, 2.3), {
         pos: [sx, 0.04, -6.5],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 0.08, 2.3), {
+        pos: [sx, 0.04, -9.2],
       })
     );
   }
@@ -169,19 +221,34 @@ export function buildSignalCabinScene(
     }),
     prepareSiteMergedPart(new THREE.BoxGeometry(5.8, 0.07, 0.08), {
       pos: [0, 6.08, -2.48],
+    }),
+    // Morse block telegraph bell & instrument housing on the signalman's desk
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.28, 0.24, 0.22), {
+      pos: [-2.05, 4.12, 0.72],
+    }),
+    // Weathered Trackside Railway Milepost ("S.C.R. KM 14/4") at x: -5.6, z: -4.8
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.12, 1.15, 0.12), {
+      pos: [-5.6, 0.58, -4.8],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.48, 0.36, 0.08), {
+      pos: [-5.6, 0.96, -4.76],
     })
   );
 
-  // 6 Heavy Manual Iron Track-Switch Levers along the North Bay
+  // 6 Heavy Manual Iron Track-Switch Levers along the North Bay with notched quadrant plates & hand-grips
   for (let i = 0; i < 6; i++) {
     const lx = -2.0 + i * 0.72;
     const tilt = i === 3 ? -0.32 : 0.24; // Lever #4 pulled to divert Track 4!
     ironParts.push(
-      prepareSiteMergedPart(new THREE.BoxGeometry(0.16, 0.36, 0.42), {
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.16, 0.36, 0.52), {
         pos: [lx, 3.38, -1.65],
       }),
       prepareSiteMergedPart(new THREE.CylinderGeometry(0.025, 0.032, 1.28, 8), {
         pos: [lx, 4.02, -1.65 + tilt * 0.3],
+        rot: [tilt, 0, 0],
+      }),
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.1, 0.16, 0.1), {
+        pos: [lx, 4.62, -1.65 + tilt * 0.58],
         rot: [tilt, 0, 0],
       })
     );
@@ -220,6 +287,25 @@ export function buildSignalCabinScene(
     }),
     prepareSiteMergedPart(new THREE.BoxGeometry(0.9, 0.1, 0.16), {
       pos: [4.2, 5.52, -5.2],
+    }),
+    // Distant Yard 4 overhead iron signal gantries spanning the 24m rainy track corridor
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 5.6, 0.24), {
+      pos: [-10.5, 2.8, -4.4],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 5.6, 0.24), {
+      pos: [-10.5, 2.8, -8.8],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.28, 0.28, 4.8), {
+      pos: [-10.5, 5.4, -6.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 5.6, 0.24), {
+      pos: [11.2, 2.8, -4.4],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.24, 5.6, 0.24), {
+      pos: [11.2, 2.8, -8.8],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.28, 0.28, 4.8), {
+      pos: [11.2, 5.4, -6.6],
     })
   );
   roomRoot.add(
@@ -252,11 +338,28 @@ export function buildSignalCabinScene(
   roomRoot.add(groundMesh);
 
   const railParts: THREE.BufferGeometry[] = [
+    // Main Line steel rails (z = -5.75 & -7.25)
     prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 0.11, 0.09), {
       pos: [0, 0.13, -5.75],
     }),
     prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 0.11, 0.09), {
       pos: [0, 0.13, -7.25],
+    }),
+    // Parallel Track 4 steel rails (z = -8.45 & -9.95)
+    prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 0.11, 0.09), {
+      pos: [0, 0.13, -8.45],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(24.0, 0.11, 0.09), {
+      pos: [0, 0.13, -9.95],
+    }),
+    // Track 4 Junction switch points / diagonal crossover rails
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.8, 0.11, 0.08), {
+      pos: [-1.5, 0.13, -7.1],
+      rot: [0, 0.38, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(6.8, 0.11, 0.08), {
+      pos: [-1.5, 0.13, -8.6],
+      rot: [0, 0.38, 0],
     }),
   ];
   roomRoot.add(
@@ -304,9 +407,66 @@ export function buildSignalCabinScene(
   logbookMesh.position.copy(LOGBOOK_POS);
   roomRoot.add(logbookMesh);
 
-  // Official Police Crime-Scene Polaroid on cabin desk
+  // Official Police Crime-Scene Polaroid on cabin desk (real procedural Track 4 print texture)
+  const buildCrimePolaroidTexture = (): THREE.Texture => {
+    if (typeof document === 'undefined') {
+      const data = new Uint8Array(64 * 64 * 4);
+      for (let i = 0; i < 64 * 64; i++) {
+        data[i * 4] = 228;
+        data[i * 4 + 1] = 222;
+        data[i * 4 + 2] = 208;
+        data[i * 4 + 3] = 255;
+      }
+      const fb = new THREE.DataTexture(data, 64, 64, THREE.RGBAFormat);
+      fb.colorSpace = THREE.SRGBColorSpace;
+      fb.needsUpdate = true;
+      return fb;
+    }
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 312;
+    const g = c.getContext('2d');
+    if (g) {
+      g.fillStyle = '#EFECE6';
+      g.fillRect(0, 0, 256, 312);
+      g.fillStyle = '#181E24';
+      g.fillRect(18, 18, 220, 206);
+      // Bright morning sun haze & sharp vertical Track 4 post shadow (proves 11:42 AM!)
+      const sky = g.createLinearGradient(18, 18, 18, 128);
+      sky.addColorStop(0, '#9FA8AD');
+      sky.addColorStop(1, '#5A6165');
+      g.fillStyle = sky;
+      g.fillRect(18, 18, 220, 110);
+      g.fillStyle = '#2A2724';
+      g.fillRect(18, 124, 220, 100);
+      // Perspective rails + crisp short midday shadow
+      g.strokeStyle = '#B8B0A0';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(42, 224);
+      g.lineTo(106, 124);
+      g.moveTo(198, 224);
+      g.lineTo(146, 124);
+      g.stroke();
+      g.fillStyle = '#0B0B0D';
+      g.fillRect(166, 94, 12, 86);
+      g.fillStyle = 'rgba(0,0,0,0.65)';
+      g.fillRect(164, 176, 18, 12);
+      g.fillStyle = '#141417';
+      g.font = 'bold 14px monospace';
+      g.fillText('TRACK 4 · EXHIBIT B', 20, 254);
+      g.fillStyle = '#9B1C1C';
+      g.font = '12px monospace';
+      g.fillText('11:42 SHADOW CHECK', 20, 280);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  const crimePhotoTex = trackTex(buildCrimePolaroidTexture());
   const crimePhotoMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: '#EFECE6', roughness: 0.65 })
+    new THREE.MeshStandardMaterial({ map: crimePhotoTex, roughness: 0.52 })
   );
   const crimePhotoMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.18, 0.01, 0.22),
@@ -317,17 +477,16 @@ export function buildSignalCabinScene(
   roomRoot.add(crimePhotoMesh);
 
   // Tall grey raincoat silhouette 20m away down the foggy tracks (only illuminated during camera flash!)
+  // Built from 16-part articulated trench-coat silhouette (boots, shins, flared coat skirt, belted waist,
+  // storm lapels, upturned collar, sleeves, fedora brim & crown)
   const watcherMat = trackMat(
     new THREE.MeshStandardMaterial({ color: '#262A2E', roughness: 0.85 })
   );
-  const watcherParts: THREE.BufferGeometry[] = [
-    prepareSiteMergedPart(new THREE.CylinderGeometry(0.2, 0.34, 1.38, 10), {
-      pos: [0, 0.72, 0],
-    }),
-    prepareSiteMergedPart(new THREE.SphereGeometry(0.17, 10, 8), {
-      pos: [0, 1.62, 0],
-    }),
-  ];
+  const watcherParts = buildDetailedRaincoatWatcherParts(
+    [0, 0, 0],
+    -Math.PI * 0.5,
+    false
+  );
   const raincoatWatcherMesh = mergeSiteParts(
     'FogTrackRaincoatWatcher20m',
     watcherParts,
@@ -497,7 +656,7 @@ export function buildSignalCabinScene(
   register(
     logbookMesh,
     'signal_1997_logbook',
-    '[E] Examine 1997 Signal Logbook',
+    '[E] 1997 Signal Logbook — Examine Torn Page',
     'Torn Page · Shine 3D Flashlight at Grazing Angle (<25°)',
     () => {
       if (!logbookRevealed) {
@@ -513,7 +672,7 @@ export function buildSignalCabinScene(
   register(
     crimePhotoMesh,
     'signal_police_polaroid',
-    '[E] Recover Official Police Crime-Scene Polaroid',
+    '[E] Police Crime-Scene Polaroid — Recover Track 4 Photo',
     'Track 4 · Sharp West-Angled Shadow',
     () => {
       callbacks?.onDiscovery?.({
@@ -534,7 +693,7 @@ export function buildSignalCabinScene(
   register(
     dampRailPolaroidMesh,
     'signal_damp_rail_polaroid',
-    '[E] Pick Up Damp Polaroid on Wet Rail',
+    '[E] Damp Rail Polaroid — Recover Fresh Print',
     'Still Developing · Left 8 Seconds Ago',
     () => {
       if (!dampPolaroidSpawned) return;
@@ -556,7 +715,7 @@ export function buildSignalCabinScene(
   register(
     dispatchPostMesh,
     'site_return_dispatch_map',
-    '[E] Open Secunderabad Dispatch Map',
+    '[E] Yard 4 Dispatch Signpost — Open Secunderabad Map',
     'Return to Bureau 13 HQ or Travel to Another Site',
     () => {
       callbacks?.onReturnToDispatch?.();

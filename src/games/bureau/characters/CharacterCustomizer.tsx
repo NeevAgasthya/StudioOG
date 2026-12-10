@@ -176,7 +176,7 @@ export const CharacterCustomizer: React.FC<CharacterCustomizerProps> = ({
 
         {/* Top Bar Overlay */}
         <div className="relative z-10 p-4 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-[14px] bg-[#141417]/84 backdrop-blur-xl border border-[#EFECE6]/12 text-[#EFECE6]">
+          <div className="pointer-events-auto flex items-center gap-2.5 px-3.5 py-2 rounded-[14px] bg-[#141417]/95 border border-[#EFECE6]/12 text-[#EFECE6]">
             {onExitWardrobe ? (
               <button
                 type="button"
@@ -202,7 +202,7 @@ export const CharacterCustomizer: React.FC<CharacterCustomizerProps> = ({
           </div>
 
           {/* Role Credentials Pill */}
-          <div className="pointer-events-auto px-3.5 py-2 rounded-[14px] bg-[#141417]/88 backdrop-blur-xl border border-[#D4A359]/40 flex items-center gap-2.5">
+          <div className="pointer-events-auto px-3.5 py-2 rounded-[14px] bg-[#141417]/95 border border-[#D4A359]/40 flex items-center gap-2.5">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: activeBadgeMeta.accentHex }}
@@ -220,7 +220,7 @@ export const CharacterCustomizer: React.FC<CharacterCustomizerProps> = ({
 
         {/* Bottom Viewport Controls: Camera Focus & Animation Preview */}
         <div className="relative z-10 p-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/84 backdrop-blur-xl border border-[#EFECE6]/12">
+          <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/95 border border-[#EFECE6]/12">
             <button
               type="button"
               onClick={() => {
@@ -255,11 +255,12 @@ export const CharacterCustomizer: React.FC<CharacterCustomizerProps> = ({
             </button>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/84 backdrop-blur-xl border border-[#EFECE6]/12">
+          <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/95 border border-[#EFECE6]/12">
             {(
               [
                 ['idle', 'Idle Breathe', Sparkles],
                 ['walk_stride', 'Walk Stride', Footprints],
+                ['inspect_clue', 'Board Gesture', Eye],
                 ['voice_check', 'Voice Speaking', Mic],
               ] as const
             ).map(([poseKey, label, Icon]) => (

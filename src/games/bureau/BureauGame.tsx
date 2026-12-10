@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   AudioWaveform,
   Camera,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
   Eye,
@@ -58,9 +60,12 @@ import {
 import {
   BureauCameraInstrument,
   type CameraViewfinderState,
+  type CapturedCameraPhoto,
 } from './instruments/CameraInstrument.ts';
 import {
   BureauCorkboardSystem,
+  type CorkboardPin,
+  type CorkboardPinFlag,
   type CorkboardSnapshot,
   type FinalReconstructionSlotId,
 } from './instruments/CorkboardSystem.ts';
@@ -69,6 +74,7 @@ import {
   type DarkroomNegativeId,
   type DarkroomStateSnapshot,
 } from './instruments/DarkroomInstrument.ts';
+import { EvidenceCardMedia } from './instruments/EvidenceCardMedia.tsx';
 import {
   BureauEvidenceInspector,
   type EvidenceInspectorSnapshot,
@@ -191,6 +197,64 @@ function prefersReducedMotion(): boolean {
   return false;
 }
 
+function formatPostActionClueToast(clueId: string, title: string): string {
+  if (clueId === 'site2_locker07_size7_chappal') {
+    return "Clue unlocked: Size 7 chappal contradicts Keshav's ID";
+  }
+  if (clueId === 'site1_signal_logbook_1142am') {
+    return 'Clue unlocked: 1997 Signal Logbook proves 11:42 AM daylight freight';
+  }
+  if (clueId === 'site1_police_polaroid_shadow') {
+    return 'Clue unlocked: Polaroid #14 west shadow confirms 11:42 AM sun';
+  }
+  if (clueId === 'site2_mortuary_register_3deaths') {
+    return 'Clue unlocked: Mortuary Register links 3 Yard 4 witness deaths';
+  }
+  if (clueId === 'site3_five_portraits_bleached') {
+    return 'Clue unlocked: 5th conspirator portrait chemically bleached';
+  }
+  if (clueId === 'site3_wet_negative_corkboard_vent') {
+    return 'Clue unlocked: Wet negative shot through Room 13 ceiling vent';
+  }
+  if (clueId === 'site4_pratap_confession_roll09') {
+    return "Clue unlocked: Pratap confessed Roll #09 is taped under Room 13's dusty box";
+  }
+  if (clueId === 'pin_darkroom_roll09_bribe') {
+    return 'Clue unlocked: Roll #09 inverted — Pratap bribed Subba Rao at 11:42 AM';
+  }
+  if (clueId === 'pin_audio_018s_delay') {
+    return 'Clue unlocked: 0.18s crossing-bell echo proves caller is inside building';
+  }
+  return `Clue unlocked: ${title}`;
+}
+
+const INSTRUMENT_CAMERA_FOCUS_TARGETS: Partial<
+  Record<
+    ActiveForensicInstrument,
+    {
+      readonly position: readonly [number, number, number];
+      readonly lookAt: readonly [number, number, number];
+    }
+  >
+> = {
+  darkroom: {
+    position: [-6.8, 1.56, -1.05],
+    lookAt: [-7.5, 1.12, -2.05],
+  },
+  audio_deck: {
+    position: [-2.6, 1.48, 1.35],
+    lookAt: [-2.6, 1.02, 2.2],
+  },
+  rotary_phone: {
+    position: [0.85, 1.46, -0.72],
+    lookAt: [1.05, 0.92, -1.55],
+  },
+  archive_crt: {
+    position: [3.2, 1.48, 1.95],
+    lookAt: [3.2, 1.06, 2.8],
+  },
+};
+
 function buildInspectableEvidenceForProp(
   propId: string,
   title: string,
@@ -272,8 +336,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
   const promptPillRef = useRef<HTMLDivElement | null>(null);
   const promptTitleRef = useRef<HTMLSpanElement | null>(null);
   const promptSubtitleRef = useRef<HTMLSpanElement | null>(null);
-  const telemetryLabelRef = useRef<HTMLSpanElement | null>(null);
   const devTelemetryTextRef = useRef<HTMLSpanElement | null>(null);
+  const thumbstickWrapRef = useRef<HTMLDivElement | null>(null);
   const thumbstickKnobRef = useRef<HTMLDivElement | null>(null);
 
   // Imperative engine, site manager, Phase 4 instruments, Phase 6 net/audio & Phase 7 director refs
@@ -329,6 +393,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
   const [returnVisitCount, setReturnVisitCount] = useState(0);
   const [travelFadeActive, setTravelFadeActive] = useState(false);
   const [squadToast, setSquadToast] = useState<string | null>(null);
+  const [lastCapturedPhoto, setLastCapturedPhoto] =
+    useState<CapturedCameraPhoto | null>(null);
+  const captureToastTimerRef = useRef<number | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [assignedRole, setAssignedRole] = useState<BureauRole | null>(null);
   const [serverPhase, setServerPhase] = useState<BureauPhase>('MINUTE_ZERO');
@@ -338,6 +405,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
     string | null
   >(null);
   const [showDevTelemetry, setShowDevTelemetry] = useState(false);
+  const [objectiveCollapsed, setObjectiveCollapsed] = useState(false);
   const [directorSnapshot, setDirectorSnapshot] =
     useState<Case01DirectorSnapshot>(() => {
       const tmp = new Case01Director();
@@ -366,6 +434,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
     frameNumber: 1,
     focusAlignment01: 0.3,
     aimedAtTeaStall: false,
+    activeSubjectTag: 'bureau_scene',
+    activeSubjectLabel: 'FREE FRAME · 4:3 ARCHIVAL',
   });
   const [corkboardSnapshot, setCorkboardSnapshot] = useState<CorkboardSnapshot>(
     () => {
@@ -452,6 +522,14 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         setPhoneSnapshot(phoneRef.current.getSnapshot());
       }
 
+      const activeLoc =
+        siteManagerRef.current?.getCurrentLocationId() ?? 'bureau_hq';
+      const focusTarget =
+        activeLoc === 'bureau_hq'
+          ? INSTRUMENT_CAMERA_FOCUS_TARGETS[next] ?? null
+          : null;
+      playerRef.current?.setInstrumentFocusTarget(focusTarget);
+
       activeInstrumentRef.current = next;
       setActiveInstrument(next);
       if (next !== 'none') {
@@ -493,11 +571,13 @@ export const BureauGame: React.FC<BureauGameProps> = ({
       openDispatchMap(false);
       switchInstrument('none');
       setTravelFadeActive(true);
+      audioEngineRef.current?.playRoomTransitionSwell();
       triggerHaptic('select');
       soundFx.playUiClick();
 
       window.setTimeout(() => {
         const adapter = mgr.loadLocation(targetId, cbs);
+        playerRef.current?.resetAt(adapter.spawnPoint, 0, 0);
         if (corkboardRef.current) {
           corkboardRef.current.root.visible = targetId === 'bureau_hq';
         }
@@ -516,6 +596,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
 
         setCurrentLocationId(mgr.getCurrentLocationId());
         setVisitedLocations(new Set(mgr.getVisitedLocations()));
+        cameraInstrumentRef.current?.setLocation(targetId);
         if (!isMultiplayer) {
           const elapsed = mgr.getMinutesElapsed();
           setMinutesElapsed(elapsed);
@@ -547,10 +628,45 @@ export const BureauGame: React.FC<BureauGameProps> = ({
     const board = corkboardRef.current;
     if (!camInst || !engine || !board) return;
 
+    const activeLoc = siteManagerRef.current?.getCurrentLocationId() ?? 'bureau_hq';
+    const activeScene = siteManagerRef.current?.getActiveScene();
+    const siteMeta = getDispatchSiteInfo(activeLoc);
+    const clockInfo = formatBureauNightClock(
+      siteManagerRef.current?.getMinutesElapsed() ?? 0
+    );
+
+    const selfMember = bureauState?.players.find(
+      (p) => p.playerId === selfPlayerId
+    );
+    const capturedBy = selfMember?.displayName || 'Lead Detective';
+
+    // Hide the local player avatar mesh & snap lens to eye position when in 3P mode
+    // so photographs always capture what the detective sees through the 35mm SLR lens.
+    const telemetry = playerRef.current?.getTelemetry();
+    const isThirdPerson = playerRef.current?.getViewMode() === 'third_person';
+    const eyePositionOverride: readonly [number, number, number] | undefined =
+      isThirdPerson && telemetry
+        ? [
+            telemetry.position[0],
+            telemetry.position[1] + (telemetry.crouching ? 0.34 : 0.72),
+            telemetry.position[2],
+          ]
+        : undefined;
+
     const shot = camInst.captureSnapshot(
       engine.getRenderer(),
       engine.scene,
-      engine.camera
+      engine.camera,
+      {
+        locationId: activeLoc,
+        locationLabel: siteMeta.shortLabel,
+        clockLabel: clockInfo.clockLabel,
+        capturedBy,
+        hiddenObjects: activeScene?.playerAvatarMesh
+          ? [activeScene.playerAvatarMesh]
+          : undefined,
+        eyePositionOverride,
+      }
     );
     if (!prefersReducedMotion()) {
       setShutterFlash(true);
@@ -560,14 +676,30 @@ export const BureauGame: React.FC<BureauGameProps> = ({
     triggerHaptic('success');
     soundFx.playUiClick();
 
+    // Register captured 35mm frame into the Darkroom film strip tray for developing/inversion
+    if (darkroomRef.current) {
+      darkroomRef.current.registerCapturedPhoto(shot);
+      setDarkroomSnapshot(darkroomRef.current.getSnapshot());
+    }
+
     const pinned = board.pinEvidence({
       id: shot.id,
       title: shot.title,
       subtitle: shot.subtitle,
+      description: shot.description,
       category: 'photo',
       dataUrl: shot.dataUrl,
+      syncDataUrl: shot.syncDataUrl,
       backNote: shot.backNote,
+      capturedAtLabel: shot.capturedAtLabel,
+      locationId: shot.locationId,
+      subjectTag: shot.subjectTag,
+      capturedBy: shot.capturedBy,
+      zoomLabel: `${shot.zoomLevel.toFixed(1)}x`,
     });
+    if (!isMultiplayer) {
+      board.saveToStorage();
+    }
     setCorkboardSnapshot(board.getSnapshot());
     setCameraState(camInst.getState());
     if (isMultiplayer) {
@@ -575,23 +707,40 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         pinId: pinned.id,
         title: pinned.title,
         subtitle: pinned.subtitle,
+        description: pinned.description,
         category: pinned.category,
         backNote: pinned.backNote,
+        dataUrl: shot.syncDataUrl,
+        locationId: shot.locationId,
+        subjectTag: pinned.subjectTag,
+        capturedBy: pinned.capturedBy,
+        capturedAtLabel: pinned.capturedAtLabel,
+        zoomLabel: pinned.zoomLabel,
+        flag: pinned.flag,
         u: pinned.u,
         vCoord: pinned.v,
       });
     }
 
+    // Show quiet corner 4:3 capture preview toast with the actual photograph just snapped
+    setLastCapturedPhoto(shot);
+    if (captureToastTimerRef.current !== null) {
+      window.clearTimeout(captureToastTimerRef.current);
+    }
+    captureToastTimerRef.current = window.setTimeout(() => {
+      setLastCapturedPhoto((curr) => (curr?.id === shot.id ? null : curr));
+    }, 5500);
+
     if (shot.isMinute0TeaStallShot) {
       directorRef.current?.recordMinute0PhotoPinned(shot.dataUrl);
+      directorRef.current?.recordFieldClueDiscovered('minute0_tea_stall');
+      showToast(
+        'Photograph saved to Evidence & pinned to Corkboard — Red Line 2 is ringing.'
+      );
+    } else {
+      showToast('Photograph saved to Evidence & pinned to Corkboard');
     }
-
-    showToast(
-      shot.isMinute0TeaStallShot
-        ? 'Minute-0 Shot Captured (Match Flare Obscures Face) — Pinned! Red Line 2 is ringing.'
-        : `Captured ${shot.title} — Pinned directly to 3D Corkboard.`
-    );
-  }, [isMultiplayer, showToast]);
+  }, [bureauState?.players, isMultiplayer, selfPlayerId, showToast]);
 
   // Live-update 3D detective avatar appearance when wardrobe changes without recreating WebGL context
   useEffect(() => {
@@ -635,7 +784,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         corkboardRef.current.applyServerEvidenceSync(
           state.evidenceState.pins,
           state.evidenceState.links,
-          state.evidenceState.boardSolved
+          state.evidenceState.boardSolved,
+          state.evidenceState.unpinnedPins
         );
         setCorkboardSnapshot(corkboardRef.current.getSnapshot());
       }
@@ -825,6 +975,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
 
     // Phase 4 Forensic Instruments initialization
     const corkboard = new BureauCorkboardSystem();
+    if (!isMultiplayer) {
+      corkboard.loadFromStorage();
+    }
     corkboardRef.current = corkboard;
     engine.scene.add(corkboard.root);
     setCorkboardSnapshot(corkboard.getSnapshot());
@@ -842,9 +995,14 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           subtitle: finding.subtitle,
           category: 'darkroom',
           backNote: finding.backNote,
+          dataUrl: finding.dataUrl,
         });
+        if (!isMultiplayer) {
+          corkboard.saveToStorage();
+        }
         setCorkboardSnapshot(corkboard.getSnapshot());
         const isRoll09Invert = finding.id === 'pin_darkroom_roll09_bribe';
+        director.recordFieldClueDiscovered(finding.id);
         if (isRoll09Invert) {
           director.recordRoll09Inverted();
         }
@@ -862,13 +1020,17 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             pinId: pinned.id,
             title: pinned.title,
             subtitle: pinned.subtitle,
-            category: pinned.category,
+            category: pinned.category === 'note' ? 'dossier' : pinned.category,
             backNote: pinned.backNote,
+            dataUrl: finding.dataUrl,
             u: pinned.u,
             vCoord: pinned.v,
           });
         }
-        showToast(`Darkroom Discovery Pinned: ${finding.title}`);
+        audioEngine.playObjectiveAdvanceChime();
+        triggerHaptic('success');
+        soundFx.playUiClick();
+        showToast(formatPostActionClueToast(finding.id, finding.title));
       },
     });
     darkroomRef.current = darkroom;
@@ -890,6 +1052,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           backNote:
             '35mm metal film canister taped underneath the "Prev. Tenant — Room 13" cardboard box. Develop in Darkroom and toggle Negative Invert!',
         });
+        if (!isMultiplayer) {
+          corkboard.saveToStorage();
+        }
         setDarkroomSnapshot(darkroom.getSnapshot());
         setCorkboardSnapshot(corkboard.getSnapshot());
         if (isMultiplayer) {
@@ -923,7 +1088,11 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           category: 'audio',
           backNote: finding.backNote,
         });
+        if (!isMultiplayer) {
+          corkboard.saveToStorage();
+        }
         setCorkboardSnapshot(corkboard.getSnapshot());
+        director.recordFieldClueDiscovered(finding.id);
         if (isMultiplayer) {
           netClient.sendInteract({
             propId: 'reel_to_reel_deck',
@@ -938,13 +1107,14 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             pinId: pinned.id,
             title: pinned.title,
             subtitle: pinned.subtitle,
-            category: pinned.category,
+            category: pinned.category === 'note' ? 'dossier' : pinned.category,
             backNote: pinned.backNote,
             u: pinned.u,
             vCoord: pinned.v,
           });
         }
-        showToast(`Audio Analysis Pinned: ${finding.title}`);
+        audioEngine.playObjectiveAdvanceChime();
+        showToast(formatPostActionClueToast(finding.id, finding.title));
       },
     });
     audioDeckRef.current = audioDeck;
@@ -968,13 +1138,16 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           category: 'dossier',
           backNote: finding.backNote,
         });
+        if (!isMultiplayer) {
+          corkboard.saveToStorage();
+        }
         setCorkboardSnapshot(corkboard.getSnapshot());
         if (isMultiplayer) {
           netClient.sendCorkboardPin({
             pinId: pinned.id,
             title: pinned.title,
             subtitle: pinned.subtitle,
-            category: pinned.category,
+            category: pinned.category === 'note' ? 'dossier' : pinned.category,
             backNote: pinned.backNote,
             u: pinned.u,
             vCoord: pinned.v,
@@ -1017,6 +1190,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
 
         const player = new BureauPlayerController(physics, reduced);
         playerRef.current = player;
+
+        interaction.setOcclusionRaycaster((origin, direction, maxDistance) =>
+          physics.castAntiClipRay(origin, direction, maxDistance)
+        );
 
         siteManager = new BureauSiteManager(
           engine,
@@ -1093,6 +1270,14 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 setInspectionNote({ title, detail });
               }
             },
+            onInspectItem: (title, detail) => {
+              triggerHaptic('select');
+              soundFx.playUiClick();
+              setInspectionNote({ title, detail });
+            },
+            onNpcDialogue: (speaker, line) => {
+              showToast(`${speaker}: ${line}`);
+            },
           },
           fieldSiteCallbacks: {
             wardrobeConfig,
@@ -1124,7 +1309,11 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 backNote: disc.backNote,
                 dataUrl: disc.dataUrl,
               });
+              if (!isMultiplayer) {
+                corkboard.saveToStorage();
+              }
               setCorkboardSnapshot(corkboard.getSnapshot());
+              director.recordFieldClueDiscovered(disc.id);
               const isPratapConfession =
                 disc.id === 'site4_pratap_confession_roll09';
               if (isPratapConfession) {
@@ -1146,13 +1335,14 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                   pinId: pinned.id,
                   title: pinned.title,
                   subtitle: pinned.subtitle,
-                  category: pinned.category,
+                  category: pinned.category === 'note' ? 'dossier' : pinned.category,
                   backNote: pinned.backNote,
                   u: pinned.u,
                   vCoord: pinned.v,
                 });
               }
-              showToast(`Field Evidence Pinned: ${disc.title}`);
+              audioEngine.playObjectiveAdvanceChime();
+              showToast(formatPostActionClueToast(disc.id, disc.title));
             },
             onScareEvent: (headline, detail) => {
               audioEngine.triggerDreadSilence(4.2);
@@ -1280,7 +1470,12 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           } else if (activeInst === 'evidence_inspector') {
             evidenceInspector.update(BUREAU_FIXED_DT, engine.camera);
           } else if (activeInst === 'slr_camera') {
-            cameraInstrument.update(BUREAU_FIXED_DT, engine.camera);
+            cameraInstrument.update(
+              BUREAU_FIXED_DT,
+              engine.camera,
+              activeScene?.locationId,
+              engine.scene
+            );
           }
 
           darkroom.update(BUREAU_FIXED_DT);
@@ -1374,14 +1569,12 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               : 0;
 
           if (reticleRingRef.current && reticleDotRef.current) {
-            const ringScale = 1 + morph * 0.55;
-            reticleRingRef.current.style.transform = `scale(${ringScale.toFixed(3)})`;
-            reticleRingRef.current.style.borderColor =
-              morph > 0.35
-                ? 'rgba(212, 163, 89, 0.92)'
-                : 'rgba(239, 236, 230, 0.42)';
+            const bracketScale = 1 + morph * 0.32;
+            reticleRingRef.current.style.transform = `scale(${bracketScale.toFixed(3)})`;
+            reticleRingRef.current.style.opacity =
+              morph > 0.2 ? '0.92' : '0';
             reticleDotRef.current.style.backgroundColor =
-              morph > 0.35 ? '#D4A359' : '#EFECE6';
+              morph > 0.35 ? '#D4A359' : 'rgba(239, 236, 230, 0.72)';
           }
 
           const hoveredId = hovered?.id ?? null;
@@ -1414,11 +1607,6 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 telemetry.pitchRad,
                 netClient.getSpatialVoicePeers()
               );
-            }
-            if (telemetryLabelRef.current) {
-              const [px, py, pz] = telemetry.position;
-              const stats = drawCallStatsRef.current;
-              telemetryLabelRef.current.textContent = `POS (${px.toFixed(1)}, ${py.toFixed(1)}, ${pz.toFixed(1)}) · ${stats.draws}/55 DRAW · ${stats.shadows} SHADOW`;
             }
             if (showDevTelemetryRef.current && devTelemetryTextRef.current) {
               let avgMs = 16.67;
@@ -1672,6 +1860,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
 
+      if (captureToastTimerRef.current !== null) {
+        window.clearTimeout(captureToastTimerRef.current);
+        captureToastTimerRef.current = null;
+      }
       if (document.pointerLockElement === canvas) {
         document.exitPointerLock?.();
       }
@@ -1747,6 +1939,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
       if (t.clientX < midX && leftTouchIdRef.current === null) {
         leftTouchIdRef.current = t.identifier;
         leftTouchOriginRef.current = { x: t.clientX, y: t.clientY };
+        if (thumbstickWrapRef.current) {
+          thumbstickWrapRef.current.style.opacity = '1';
+        }
       } else if (t.clientX >= midX && rightTouchIdRef.current === null) {
         rightTouchIdRef.current = t.identifier;
         rightTouchPrevRef.current = { x: t.clientX, y: t.clientY };
@@ -1788,6 +1983,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         leftTouchIdRef.current = null;
         touchMoveVectorRef.current.x = 0;
         touchMoveVectorRef.current.z = 0;
+        if (thumbstickWrapRef.current) {
+          thumbstickWrapRef.current.style.opacity = '0';
+        }
         if (thumbstickKnobRef.current) {
           thumbstickKnobRef.current.style.transform = 'translate(0px, 0px)';
         }
@@ -1808,6 +2006,32 @@ export const BureauGame: React.FC<BureauGameProps> = ({
 
   const currentSiteInfo = getDispatchSiteInfo(currentLocationId);
   const nightClock = formatBureauNightClock(minutesElapsed);
+  const discoveredClueIds = useMemo(() => {
+    const ids = new Set<string>(directorSnapshot.discoveredFieldClueIds);
+    for (const pin of corkboardSnapshot.pins) {
+      ids.add(pin.id);
+    }
+    for (const unpinned of corkboardSnapshot.unpinnedPins) {
+      ids.add(unpinned.id);
+    }
+    if (directorSnapshot.minute0PhotoPinned) {
+      ids.add('minute0_tea_stall');
+    }
+    if (directorSnapshot.roll09Inverted) {
+      ids.add('pin_darkroom_roll09_bribe');
+    }
+    if (directorSnapshot.pratapConfessed) {
+      ids.add('site4_pratap_confession_roll09');
+    }
+    return ids;
+  }, [
+    corkboardSnapshot.pins,
+    corkboardSnapshot.unpinnedPins,
+    directorSnapshot.discoveredFieldClueIds,
+    directorSnapshot.minute0PhotoPinned,
+    directorSnapshot.pratapConfessed,
+    directorSnapshot.roll09Inverted,
+  ]);
 
   const toolDockItems: readonly {
     readonly id: ActiveForensicInstrument;
@@ -1879,7 +2103,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
 
       {/* Top Studio Glass Forensic Bar */}
       <div className="pointer-events-none absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-2.5 z-30">
-        <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-[14px] bg-[#141417]/86 backdrop-blur-xl border border-[#EFECE6]/12 text-[#EFECE6]">
+        <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-1.5 rounded-[14px] bg-[#141417]/90 border border-[#EFECE6]/12 text-[#EFECE6] shadow-lg">
           {onExitBureau ? (
             <button
               type="button"
@@ -1908,8 +2132,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           </div>
         </div>
 
-        {/* 04:10 AM Clock, Dispatch Map, Telemetry, Wardrobe & Quality Tier */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-[14px] bg-[#141417]/86 backdrop-blur-xl border border-[#EFECE6]/12 text-xs text-[#EFECE6]">
+        {/* 04:10 AM Clock, Dispatch Map, Wardrobe & Quality Tier */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-[14px] bg-[#141417]/90 border border-[#EFECE6]/12 text-xs text-[#EFECE6] shadow-lg">
           <div
             className={`min-h-[44px] px-2.5 rounded-[8px] font-mono text-[11px] tabular-nums inline-flex items-center gap-1.5 border ${
               nightClock.isCritical || directorSnapshot.breakerTripped
@@ -1934,13 +2158,6 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             <span className="hidden sm:inline">Dispatch Map [M]</span>
             <span className="sm:hidden">Map</span>
           </button>
-
-          <span
-            ref={telemetryLabelRef}
-            className="hidden 2xl:inline font-mono text-[11px] tabular-nums text-[#D8C7A8]"
-          >
-            POS (0.0, 0.9, 1.4)
-          </span>
 
           {onOpenWardrobe ? (
             <button
@@ -1969,11 +2186,11 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         </div>
       </div>
 
-      {/* Calm Studio Glass Story Objective Chip (Minute-0 -> Act I -> Act II -> Act III -> 04:05 AM Climax) */}
+      {/* Collapsible Top-Left Studio Glass Current Objective Pill (Zero Intrusive Tutorial Spam) */}
       {activeInstrument === 'none' && !dispatchMapOpen && !endingVerdict ? (
         <div className="pointer-events-none absolute top-[calc(max(0.75rem,env(safe-area-inset-top))+4.25rem)] left-[max(0.75rem,env(safe-area-inset-left))] z-20 max-w-md pr-4">
           <div
-            className={`px-3.5 py-2.5 rounded-[14px] bg-[#141417]/86 backdrop-blur-xl border shadow-lg ${
+            className={`pointer-events-auto px-3.5 py-2.5 rounded-[14px] bg-[#141417]/90 border shadow-lg transition-all duration-150 ${
               directorSnapshot.objective.urgent
                 ? 'border-[#9B1C1C]/80'
                 : 'border-[#D4A359]/35'
@@ -1989,16 +2206,37 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               >
                 {directorSnapshot.objective.actLabel}
               </span>
-              <span className="text-[#9FB3A8] tabular-nums">
-                {directorSnapshot.objective.clockHint}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[#9FB3A8] tabular-nums">
+                  {directorSnapshot.objective.clockHint}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setObjectiveCollapsed((c) => !c)}
+                  aria-expanded={!objectiveCollapsed}
+                  aria-label={
+                    objectiveCollapsed
+                      ? 'Expand Current Objective Pill'
+                      : 'Collapse Current Objective Pill'
+                  }
+                  className="p-0.5 rounded-[5px] text-[#9FB3A8] hover:text-[#EFECE6] hover:bg-[#EFECE6]/10 transition-colors"
+                >
+                  {objectiveCollapsed ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
             <div className="text-xs font-semibold tracking-[-0.01em] text-[#EFECE6] mt-0.5">
               {directorSnapshot.objective.headline}
             </div>
-            <p className="hidden sm:block text-[11px] text-[#D8C7A8] leading-snug mt-0.5">
-              {directorSnapshot.objective.subtext}
-            </p>
+            {!objectiveCollapsed ? (
+              <p className="text-[11px] text-[#D8C7A8] leading-snug mt-0.5">
+                {directorSnapshot.objective.subtext}
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -2008,7 +2246,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         <div
           role="status"
           aria-label="Bureau 13 Performance Telemetry"
-          className="pointer-events-none absolute top-[calc(max(0.75rem,env(safe-area-inset-top))+4.25rem)] right-[max(0.75rem,env(safe-area-inset-right))] z-30 px-3 py-1.5 rounded-[10px] bg-[#09090B]/90 backdrop-blur-xl border border-[#D4A359]/45 font-mono text-[11px] tabular-nums text-[#D4A359] shadow-lg"
+          className="pointer-events-none absolute top-[calc(max(0.75rem,env(safe-area-inset-top))+4.25rem)] right-[max(0.75rem,env(safe-area-inset-right))] z-30 px-3 py-1.5 rounded-[10px] bg-[#09090B]/92 border border-[#D4A359]/45 font-mono text-[11px] tabular-nums text-[#D4A359] shadow-lg"
         >
           <span ref={devTelemetryTextRef}>
             60 FPS · p95 16.7ms · 0 DRAW · 0 PTCL · 0G/0T
@@ -2016,19 +2254,26 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         </div>
       ) : null}
 
-      {/* Center Reticle */}
+      {/* Minimalist Hairline Pinpoint Reticle (bracket ticks reveal only on interactable focus) */}
       {activeInstrument === 'none' && !dispatchMapOpen ? (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 flex items-center justify-center z-10"
         >
-          <div
-            ref={reticleRingRef}
-            className="w-6 h-6 rounded-full border border-[#EFECE6]/40 flex items-center justify-center transition-transform duration-75"
-          >
+          <div className="relative flex items-center justify-center">
+            <div
+              ref={reticleRingRef}
+              style={{ opacity: 0 }}
+              className="absolute w-5 h-5 transition-all duration-100 pointer-events-none"
+            >
+              <span className="absolute top-0 left-0 w-1.5 h-1.5 border-t border-l border-[#D4A359]" />
+              <span className="absolute top-0 right-0 w-1.5 h-1.5 border-t border-r border-[#D4A359]" />
+              <span className="absolute bottom-0 left-0 w-1.5 h-1.5 border-b border-l border-[#D4A359]" />
+              <span className="absolute bottom-0 right-0 w-1.5 h-1.5 border-b border-r border-[#D4A359]" />
+            </div>
             <div
               ref={reticleDotRef}
-              className="w-1.5 h-1.5 rounded-full bg-[#EFECE6]"
+              className="w-[3px] h-[3px] rounded-full bg-[#EFECE6]/75 shadow-[0_0_4px_rgba(9,9,11,0.9)]"
             />
           </div>
         </div>
@@ -2039,7 +2284,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         <div
           ref={promptPillRef}
           style={{ opacity: 0, transform: 'translateY(6px)' }}
-          className="px-4 py-2.5 rounded-[14px] bg-[#141417]/88 backdrop-blur-xl border border-[#D4A359]/45 text-[#EFECE6] shadow-lg transition-all duration-150 flex flex-col items-center gap-0.5"
+          className="px-4 py-2.5 rounded-[14px] bg-[#141417]/92 border border-[#D4A359]/45 text-[#EFECE6] shadow-lg transition-all duration-150 flex flex-col items-center gap-0.5"
         >
           <span
             ref={promptTitleRef}
@@ -2059,6 +2304,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         open={dispatchMapOpen}
         currentLocationId={currentLocationId}
         visitedLocations={visitedLocations}
+        discoveredClueIds={discoveredClueIds}
+        recommendedLocationId={directorSnapshot.objective.recommendedLocationId}
         minutesElapsed={minutesElapsed}
         returnVisitCount={returnVisitCount}
         onTravelTo={handleTravelToLocation}
@@ -2101,13 +2348,17 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 category: item.kind === 'polaroid_photo' ? 'photo' : 'dossier',
                 backNote: item.backNote,
               });
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
               setCorkboardSnapshot(corkboardRef.current.getSnapshot());
               if (isMultiplayer) {
                 netClientRef.current?.sendCorkboardPin({
                   pinId: pinned.id,
                   title: pinned.title,
                   subtitle: pinned.subtitle,
-                  category: pinned.category,
+                  category:
+                    pinned.category === 'note' ? 'dossier' : pinned.category,
                   backNote: pinned.backNote,
                   u: pinned.u,
                   vCoord: pinned.v,
@@ -2131,6 +2382,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
           }}
           onCameraCapture={handleCaptureCameraPhoto}
           corkboardSnapshot={corkboardSnapshot}
+          onCorkboardBeginMovePin={(pinId) => {
+            corkboardRef.current?.beginMovePin(pinId);
+          }}
           onCorkboardMovePin={(pinId, u, v) => {
             corkboardRef.current?.movePin(pinId, u, v);
             if (corkboardRef.current) {
@@ -2148,10 +2402,22 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               }
             }
           }}
+          onCorkboardCommitMovePin={() => {
+            corkboardRef.current?.commitMovePin();
+            if (corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+            }
+          }}
           onCorkboardSelectPinForString={(pinId) => {
             const created =
               corkboardRef.current?.selectPinForString(pinId) ?? null;
             if (corkboardRef.current) {
+              if (created && !isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
               setCorkboardSnapshot(corkboardRef.current.getSnapshot());
             }
             if (created) {
@@ -2164,9 +2430,46 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                   tag: created.tag,
                 });
               }
+              audioEngineRef.current?.playRedStringSnap();
+              if (created.verifiedStoryConnection) {
+                audioEngineRef.current?.playStoryConnectionPulse();
+                showToast(`Verified Lead Connected: ${created.tag}`);
+              }
+              triggerHaptic('success');
+              soundFx.playUiClick();
+            } else {
+              soundFx.playUiClick();
+            }
+          }}
+          onCorkboardLinkPins={(fromPinId, toPinId) => {
+            const created =
+              corkboardRef.current?.linkPins(fromPinId, toPinId) ?? null;
+            if (corkboardRef.current) {
+              corkboardRef.current.clearPinSelection();
+              if (created && !isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+            }
+            if (created) {
+              if (isMultiplayer) {
+                netClientRef.current?.sendCorkboardLink({
+                  action: 'add',
+                  linkId: created.id,
+                  fromPinId: created.fromPinId,
+                  toPinId: created.toPinId,
+                  tag: created.tag,
+                });
+              }
+              audioEngineRef.current?.playRedStringSnap();
+              if (created.verifiedStoryConnection) {
+                audioEngineRef.current?.playStoryConnectionPulse();
+                showToast(`Verified Lead Connected: ${created.tag}`);
+              }
               triggerHaptic('success');
               soundFx.playUiClick();
             }
+            return created;
           }}
           onCorkboardUnlink={(linkId) => {
             const existing = corkboardRef.current
@@ -2174,6 +2477,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               .links.find((l) => l.id === linkId);
             corkboardRef.current?.unlinkPins(linkId);
             if (corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
               setCorkboardSnapshot(corkboardRef.current.getSnapshot());
             }
             if (isMultiplayer && existing) {
@@ -2183,6 +2489,174 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 fromPinId: existing.fromPinId,
                 toPinId: existing.toPinId,
               });
+            }
+            audioEngineRef.current?.playRedStringSnap();
+            soundFx.playUiClick();
+          }}
+          onCorkboardUpdateLinkTag={(linkId, tag) => {
+            const updated = corkboardRef.current?.updateLinkTag(linkId, tag);
+            if (corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+            }
+            if (updated && isMultiplayer) {
+              netClientRef.current?.sendCorkboardLink({
+                action: 'update',
+                linkId: updated.id,
+                fromPinId: updated.fromPinId,
+                toPinId: updated.toPinId,
+                tag: updated.tag,
+              });
+            }
+            soundFx.playUiClick();
+          }}
+          onCorkboardAddStickyNote={() => {
+            const created = corkboardRef.current?.addStickyNote() ?? null;
+            if (created && corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+              if (isMultiplayer) {
+                netClientRef.current?.sendCorkboardPin({
+                  action: 'upsert',
+                  pinId: created.id,
+                  title: created.title,
+                  subtitle: created.subtitle,
+                  description: created.description,
+                  category: 'note',
+                  backNote: created.backNote,
+                  flag: created.flag,
+                  u: created.u,
+                  vCoord: created.v,
+                });
+              }
+              audioEngineRef.current?.playThumbtackPinThud();
+              triggerHaptic('select');
+              soundFx.playUiClick();
+            }
+            return created;
+          }}
+          onCorkboardUpdatePin={(
+            pinId,
+            patch: {
+              readonly title?: string;
+              readonly subtitle?: string;
+              readonly description?: string;
+              readonly backNote?: string;
+              readonly flag?: CorkboardPinFlag;
+            }
+          ) => {
+            const updated = corkboardRef.current?.updatePin(pinId, patch);
+            if (corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+            }
+            if (updated && isMultiplayer) {
+              netClientRef.current?.sendCorkboardPin({
+                action: 'upsert',
+                pinId: updated.id,
+                title: updated.title,
+                subtitle: updated.subtitle,
+                description: updated.description,
+                category: updated.category,
+                backNote: updated.backNote,
+                flag: updated.flag,
+                u: updated.u,
+                vCoord: updated.v,
+              });
+            }
+          }}
+          onCorkboardRemovePin={(pinId, options) => {
+            const removed =
+              corkboardRef.current?.removePin(pinId, options) ?? false;
+            if (removed && corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+              if (isMultiplayer) {
+                netClientRef.current?.sendCorkboardPin({
+                  action: options?.mode === 'unpin' ? 'unpin' : 'remove',
+                  pinId,
+                });
+              }
+              audioEngineRef.current?.playCardRemoveRustle();
+              triggerHaptic('select');
+              soundFx.playUiClick();
+            }
+          }}
+          onCorkboardRestorePin={(pinId) => {
+            const restored =
+              corkboardRef.current?.restoreUnpinnedPin(pinId) ?? null;
+            if (restored && corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+              if (isMultiplayer) {
+                netClientRef.current?.sendCorkboardPin({
+                  action: 'restore',
+                  pinId: restored.id,
+                });
+              }
+              audioEngineRef.current?.playThumbtackPinThud();
+              triggerHaptic('select');
+              soundFx.playUiClick();
+              showToast(`Re-pinned Exhibit: ${restored.title}`);
+            }
+          }}
+          onCorkboardInspectPin3D={(pin: CorkboardPin) => {
+            if (!evidenceInspectorRef.current) return;
+            evidenceInspectorRef.current.open({
+              id: pin.id,
+              kind: 'polaroid_photo',
+              title: pin.title,
+              subtitle: pin.subtitle,
+              description: pin.description,
+              frontCaption: pin.description ?? pin.subtitle,
+              backNote:
+                pin.backNote ||
+                'Catalogued on Bureau 13 South Wall Investigation Board.',
+              capturedAtLabel: pin.capturedAtLabel,
+              locationLabel: pin.locationId,
+              subjectTag: pin.subjectTag,
+              capturedBy: pin.capturedBy,
+              customFrontDataUrl: pin.dataUrl,
+            });
+            setInspectorSnapshot(evidenceInspectorRef.current.getSnapshot());
+            switchInstrument('evidence_inspector');
+          }}
+          onCorkboardUndo={() => {
+            if (corkboardRef.current?.undo()) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              } else {
+                netClientRef.current?.sendCorkboardPin({
+                  action: 'undo',
+                  pinId: '_board_history_',
+                });
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+              soundFx.playUiClick();
+            }
+          }}
+          onCorkboardRedo={() => {
+            if (corkboardRef.current?.redo()) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              } else {
+                netClientRef.current?.sendCorkboardPin({
+                  action: 'redo',
+                  pinId: '_board_history_',
+                });
+              }
+              setCorkboardSnapshot(corkboardRef.current.getSnapshot());
+              soundFx.playUiClick();
             }
           }}
           onCorkboardEvaluateReconstruction={(
@@ -2241,10 +2715,79 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             triggerHaptic('select');
             soundFx.playUiClick();
           }}
+          onDarkroomPinDevelopedPrint={(negativeId: DarkroomNegativeId) => {
+            const dr = darkroomRef.current;
+            const board = corkboardRef.current;
+            if (!dr || !board) return;
+            const snap = dr.getSnapshot();
+            const neg = snap.negatives.find((n) => n.id === negativeId);
+            if (!neg) return;
+            const fullDataUrl = dr.exportDevelopedDataUrl(640, 480) ?? undefined;
+            const syncDataUrl = dr.exportDevelopedDataUrl(480, 360) ?? undefined;
+            const modeTag = snap.settings.negativeInvert
+              ? 'Inverted'
+              : snap.settings.uvLampOn
+                ? 'UV Enhanced'
+                : 'Silver-Gelatin';
+            const pinned = board.pinEvidence({
+              id: `darkroom_print_${neg.id}_${Date.now()}`,
+              title: `${neg.label} (${modeTag})`,
+              subtitle: `Darkroom Print · ${neg.subtitle}`,
+              description: `Developed in Bureau 13 Crimson Darkroom (${modeTag}, ${snap.settings.exposure >= 0 ? '+' : ''}${snap.settings.exposure.toFixed(1)} EV, ${snap.settings.contrast.toFixed(1)}x contrast).`,
+              category: 'darkroom',
+              dataUrl: fullDataUrl,
+              syncDataUrl,
+              backNote:
+                snap.activeFindingSummary ??
+                `Enlarger print from ${neg.label} · ${modeTag}.`,
+              capturedAtLabel: nightClock.clockLabel,
+              locationId: 'bureau_hq',
+              subjectTag: 'darkroom_print',
+            });
+            if (!isMultiplayer) {
+              board.saveToStorage();
+            }
+            setCorkboardSnapshot(board.getSnapshot());
+            if (isMultiplayer) {
+              netClientRef.current?.sendCorkboardPin({
+                pinId: pinned.id,
+                title: pinned.title,
+                subtitle: pinned.subtitle,
+                description: pinned.description,
+                category: 'darkroom',
+                backNote: pinned.backNote,
+                dataUrl: syncDataUrl,
+                locationId: 'bureau_hq',
+                subjectTag: pinned.subjectTag,
+                capturedAtLabel: pinned.capturedAtLabel,
+                u: pinned.u,
+                vCoord: pinned.v,
+              });
+            }
+            triggerHaptic('success');
+            soundFx.playUiClick();
+            showToast(`Developed Print Pinned: ${pinned.title}`);
+          }}
+          onDarkroomResetToneAndOptics={() => {
+            darkroomRef.current?.resetToneAndOptics();
+            if (darkroomRef.current) {
+              setDarkroomSnapshot(darkroomRef.current.getSnapshot());
+            }
+            triggerHaptic('select');
+            soundFx.playUiClick();
+          }}
           onDarkroomSettingsChange={(patch) => {
             darkroomRef.current?.updateSettings(patch);
             if (darkroomRef.current) {
               setDarkroomSnapshot(darkroomRef.current.getSnapshot());
+            }
+            if (
+              typeof patch.negativeInvert === 'boolean' ||
+              typeof patch.uvLampOn === 'boolean' ||
+              typeof patch.protractorOn === 'boolean'
+            ) {
+              triggerHaptic('select');
+              soundFx.playUiClick();
             }
           }}
           audioInstrument={audioDeckRef.current}
@@ -2339,6 +2882,9 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               backNote: rec.summary,
             });
             if (corkboardRef.current) {
+              if (!isMultiplayer) {
+                corkboardRef.current.saveToStorage();
+              }
               setCorkboardSnapshot(corkboardRef.current.getSnapshot());
             }
             if (isMultiplayer && pinned) {
@@ -2346,7 +2892,8 @@ export const BureauGame: React.FC<BureauGameProps> = ({
                 pinId: pinned.id,
                 title: pinned.title,
                 subtitle: pinned.subtitle,
-                category: pinned.category,
+                category:
+                  pinned.category === 'note' ? 'dossier' : pinned.category,
                 backNote: pinned.backNote,
                 u: pinned.u,
                 vCoord: pinned.v,
@@ -2421,10 +2968,76 @@ export const BureauGame: React.FC<BureauGameProps> = ({
         />
       ) : null}
 
+      {/* Quiet Corner 4:3 Captured Photograph Preview Toast */}
+      {lastCapturedPhoto &&
+      (activeInstrument === 'none' || activeInstrument === 'slr_camera') &&
+      !dispatchMapOpen &&
+      !endingVerdict ? (
+        <div
+          role="status"
+          aria-label={`Captured photograph preview: ${lastCapturedPhoto.title}`}
+          className="pointer-events-auto absolute bottom-24 right-[max(0.75rem,env(safe-area-inset-right))] z-30 w-56 sm:w-64"
+        >
+          <EvidenceCardMedia
+            id={lastCapturedPhoto.id}
+            title={lastCapturedPhoto.title}
+            subtitle={lastCapturedPhoto.subtitle}
+            category="photo"
+            dataUrl={lastCapturedPhoto.dataUrl}
+            capturedAtLabel={lastCapturedPhoto.capturedAtLabel}
+            locationLabel={lastCapturedPhoto.locationLabel}
+            subjectTag={lastCapturedPhoto.subjectTag}
+            zoomLabel={`${lastCapturedPhoto.zoomLevel.toFixed(1)}x`}
+            variant="toast"
+            showCaption
+            imageAriaLabel={`Inspect captured photo ${lastCapturedPhoto.title} in 3D`}
+            onImageClick={() => {
+              if (!evidenceInspectorRef.current) return;
+              evidenceInspectorRef.current.open({
+                id: lastCapturedPhoto.id,
+                kind: 'polaroid_photo',
+                title: lastCapturedPhoto.title,
+                subtitle: lastCapturedPhoto.subtitle,
+                description: lastCapturedPhoto.description,
+                frontCaption: lastCapturedPhoto.description,
+                backNote: lastCapturedPhoto.backNote,
+                capturedAtLabel: lastCapturedPhoto.capturedAtLabel,
+                locationLabel: lastCapturedPhoto.locationLabel,
+                subjectTag: lastCapturedPhoto.subjectTag,
+                capturedBy: lastCapturedPhoto.capturedBy,
+                customFrontDataUrl: lastCapturedPhoto.dataUrl,
+              });
+              setInspectorSnapshot(evidenceInspectorRef.current.getSnapshot());
+              setLastCapturedPhoto(null);
+              switchInstrument('evidence_inspector');
+            }}
+          />
+          <div className="mt-1.5 flex items-center justify-between gap-1.5 px-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLastCapturedPhoto(null);
+                switchInstrument('corkboard');
+              }}
+              className="text-[11px] font-mono text-[#D4A359] hover:text-[#EFECE6]"
+            >
+              Open on Board [3]
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastCapturedPhoto(null)}
+              className="text-[11px] font-mono text-[#9FB3A8] hover:text-[#EFECE6]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {/* Field Clue / Diegetic Scare Event Card */}
       {inspectionNote && activeInstrument === 'none' && !dispatchMapOpen ? (
         <div
-          className={`absolute inset-x-4 top-20 sm:left-auto sm:right-6 sm:w-[420px] z-20 rounded-[18px] bg-[#141417]/94 backdrop-blur-2xl border p-4 text-[#EFECE6] shadow-2xl ${
+          className={`absolute inset-x-4 top-20 sm:left-auto sm:right-6 sm:w-[420px] z-20 rounded-[18px] bg-[#141417]/95 border p-4 text-[#EFECE6] shadow-2xl ${
             inspectionNote.isScareAlert
               ? 'border-[#9B1C1C]'
               : 'border-[#D4A359]/45'
@@ -2476,8 +3089,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
       <div className="pointer-events-none absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] right-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-end justify-between gap-2.5 z-30">
         <div className="flex items-end gap-3">
           <div
+            ref={thumbstickWrapRef}
             aria-hidden="true"
-            className="w-20 h-20 rounded-full bg-[#141417]/65 backdrop-blur-md border border-[#EFECE6]/16 flex items-center justify-center sm:hidden"
+            style={{ opacity: 0 }}
+            className="w-20 h-20 rounded-full bg-[#141417]/75 border border-[#EFECE6]/18 flex items-center justify-center transition-opacity duration-150 sm:hidden"
           >
             <div
               ref={thumbstickKnobRef}
@@ -2485,7 +3100,7 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             />
           </div>
 
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/88 backdrop-blur-xl border border-[#EFECE6]/12">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 p-1.5 rounded-[14px] bg-[#141417]/90 border border-[#EFECE6]/12 shadow-lg">
             {toolDockItems.map((tool) => {
               const isOpen = activeInstrument === tool.id;
               return (
@@ -2525,10 +3140,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             }}
             aria-pressed={crouched}
             aria-label="Toggle Crouch (C)"
-            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] backdrop-blur-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-md ${
               crouched
                 ? 'bg-[#D4A359]/25 border-[#D4A359] text-[#EFECE6]'
-                : 'bg-[#141417]/86 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
+                : 'bg-[#141417]/90 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
             }`}
           >
             <Eye className="w-4 h-4" strokeWidth={1.75} />
@@ -2546,10 +3161,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
             }}
             aria-pressed={flashlightOn}
             aria-label="Toggle Volumetric Flashlight (F)"
-            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] backdrop-blur-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-md ${
               flashlightOn
                 ? 'bg-[#D4A359]/25 border-[#D4A359] text-[#EFECE6]'
-                : 'bg-[#141417]/86 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
+                : 'bg-[#141417]/90 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
             }`}
           >
             <Flashlight className="w-4 h-4" strokeWidth={1.75} />
@@ -2566,10 +3181,10 @@ export const BureauGame: React.FC<BureauGameProps> = ({
               soundFx.playUiClick();
             }}
             aria-label="Toggle First-Person or Third-Person Camera (V)"
-            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] backdrop-blur-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors ${
+            className={`min-w-[44px] min-h-[44px] px-3 rounded-[12px] border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors shadow-md ${
               viewMode === 'third_person'
                 ? 'bg-[#9FB3A8]/25 border-[#9FB3A8] text-[#EFECE6]'
-                : 'bg-[#141417]/86 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
+                : 'bg-[#141417]/90 border-[#EFECE6]/14 text-[#EFECE6]/85 hover:bg-[#141417]'
             }`}
           >
             <Camera className="w-4 h-4" strokeWidth={1.75} />

@@ -12,6 +12,16 @@ export interface SpatialVoicePeerInput {
   readonly connected: boolean;
 }
 
+export interface BureauLocationAcousticProfile {
+  readonly locationId: BureauLocationIdProtocol;
+  readonly rainCutoffHz: number;
+  readonly rainGain: number;
+  readonly fluorescentHumGain: number;
+  readonly tinRoofResonanceGain: number;
+  readonly yardClatterActive: boolean;
+  readonly chemicalDripActive: boolean;
+}
+
 export interface BureauAudioSnapshot {
   readonly locationId: BureauLocationIdProtocol;
   readonly silenceActive: boolean;
@@ -19,6 +29,7 @@ export interface BureauAudioSnapshot {
   readonly voiceBannerMode: BureauVoiceBannerMode;
   readonly radioPeersCount: number;
   readonly spatialPeersCount: number;
+  readonly acousticProfile: BureauLocationAcousticProfile;
 }
 
 /**
@@ -44,6 +55,8 @@ export class BureauAudioEngine {
   private ambienceGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private rainFilter: BiquadFilterNode | null = null;
+  private tinRoofFilter: BiquadFilterNode | null = null;
+  private tinRoofGain: GainNode | null = null;
   private humGain: GainNode | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private humOsc50: OscillatorNode | null = null;
@@ -57,6 +70,9 @@ export class BureauAudioEngine {
   private fanRotationAccumulatorSec = 0;
   private fanRotationCount = 0;
   private hornCooldownSec = 24;
+  private yardClatterCooldownSec = 14;
+  private chemicalDripCooldownSec = 3.8;
+  private tinPatterCooldownSec = 2.4;
   private thunderIntensity01 = 0.15;
   private thunderCooldownSec = 28;
   private alwaysRoomVoice = false;
@@ -134,11 +150,25 @@ export class BureauAudioEngine {
       rainSrc.connect(rainFilter);
       rainFilter.connect(rainGain);
       rainGain.connect(ambience);
+
+      // Resonant corrugated-tin roof rain branch (active inside Platform 6 Godown)
+      const tinFilter = ctx.createBiquadFilter();
+      tinFilter.type = 'bandpass';
+      tinFilter.frequency.value = 1480;
+      tinFilter.Q.value = 2.8;
+      const tinGain = ctx.createGain();
+      tinGain.gain.value = 0.0;
+      rainSrc.connect(tinFilter);
+      tinFilter.connect(tinGain);
+      tinGain.connect(ambience);
+
       rainSrc.start();
 
       this.rainSource = rainSrc;
       this.rainFilter = rainFilter;
       this.rainGain = rainGain;
+      this.tinRoofFilter = tinFilter;
+      this.tinRoofGain = tinGain;
 
       // 2. Fluorescent tube 50Hz/100Hz hum (active in Mortuary Annex)
       const humGain = ctx.createGain();
@@ -322,6 +352,151 @@ export class BureauAudioEngine {
       gain.connect(this.masterGain ?? ctx.destination);
       osc.start(now);
       osc.stop(now + 0.17);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
+   * Soft brass thumbtack thud into cork + brief card stock settle.
+   */
+  public playThumbtackPinThud(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.075);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.085);
+      osc.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.09);
+
+      const tackOsc = ctx.createOscillator();
+      const tackGain = ctx.createGain();
+      tackOsc.type = 'triangle';
+      tackOsc.frequency.setValueAtTime(840, now + 0.012);
+      tackOsc.frequency.exponentialRampToValueAtTime(320, now + 0.045);
+      tackGain.gain.setValueAtTime(0.045, now + 0.012);
+      tackGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.05);
+      tackOsc.connect(tackGain);
+      tackGain.connect(this.masterGain ?? ctx.destination);
+      tackOsc.start(now + 0.012);
+      tackOsc.stop(now + 0.055);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
+   * Soft downward paper rustle when unpinning or removing an evidence card.
+   */
+  public playCardRemoveRustle(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(78, now + 0.11);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.12);
+      osc.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.125);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
+   * Restrained warm two-tone discovery pulse when a verified Case 01 story connection is linked.
+   */
+  public playStoryConnectionPulse(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const notes = [440, 554.37];
+      notes.forEach((freq, idx) => {
+        const start = now + idx * 0.08;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.075, start);
+        gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.28);
+        osc.connect(gain);
+        gain.connect(this.masterGain ?? ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
+   * Subtle monsoon lowpass audio swell & brief ambience dip when crossfading between rooms.
+   */
+  public playRoomTransitionSwell(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      if (this.ambienceGain && this.silenceRemainingSec <= 0) {
+        this.ambienceGain.gain.setTargetAtTime(0.45, now, 0.06);
+        this.ambienceGain.gain.setTargetAtTime(1.0, now + 0.16, 0.14);
+      }
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(74, now + 0.34);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(320, now);
+      lp.frequency.exponentialRampToValueAtTime(140, now + 0.34);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.065, now + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.36);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    } catch {
+      // Ignore
+    }
+  }
+
+  /**
+   * Subtle, tactile acknowledgement tone when an investigation objective or clue is unlocked.
+   */
+  public playObjectiveAdvanceChime(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.11);
+      gain.gain.setValueAtTime(0.055, now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.18);
+      osc.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.19);
     } catch {
       // Ignore
     }
@@ -512,46 +687,162 @@ export class BureauAudioEngine {
     }
   }
 
+  public getAcousticProfileForLocation(
+    loc: BureauLocationIdProtocol = this.currentLocationId
+  ): BureauLocationAcousticProfile {
+    if (loc === 'signal_cabin_4') {
+      return {
+        locationId: loc,
+        rainCutoffHz: 1850,
+        rainGain: 0.42,
+        fluorescentHumGain: 0.012,
+        tinRoofResonanceGain: 0.0,
+        yardClatterActive: true,
+        chemicalDripActive: false,
+      };
+    }
+    if (loc === 'mortuary_annex') {
+      return {
+        locationId: loc,
+        rainCutoffHz: 420,
+        rainGain: 0.08,
+        fluorescentHumGain: this.fluorescentBlackout ? 0.0 : 0.062,
+        tinRoofResonanceGain: 0.0,
+        yardClatterActive: false,
+        chemicalDripActive: false,
+      };
+    }
+    if (loc === 'quarters_14b') {
+      return {
+        locationId: loc,
+        rainCutoffHz: 680,
+        rainGain: 0.16,
+        fluorescentHumGain: 0.0,
+        tinRoofResonanceGain: 0.0,
+        yardClatterActive: false,
+        chemicalDripActive: true,
+      };
+    }
+    if (loc === 'parcel_godown') {
+      return {
+        locationId: loc,
+        rainCutoffHz: 1550,
+        rainGain: 0.36,
+        fluorescentHumGain: 0.018,
+        tinRoofResonanceGain: 0.22,
+        yardClatterActive: true,
+        chemicalDripActive: false,
+      };
+    }
+    return {
+      locationId: 'bureau_hq',
+      rainCutoffHz: 920,
+      rainGain: 0.26,
+      fluorescentHumGain: 0.0,
+      tinRoofResonanceGain: 0.0,
+      yardClatterActive: false,
+      chemicalDripActive: false,
+    };
+  }
+
+  private playDistantYardRailClatter(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running' || this.silenceRemainingSec > 0) return;
+    try {
+      const now = ctx.currentTime;
+      for (let hit = 0; hit < 2; hit++) {
+        const t = now + hit * 0.14;
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(165 - hit * 18, t);
+        osc.frequency.exponentialRampToValueAtTime(58, t + 0.11);
+        filter.type = 'bandpass';
+        filter.frequency.value = 320;
+        filter.Q.value = 2.4;
+        gain.gain.setValueAtTime(0.032, t);
+        gain.gain.exponentialRampToValueAtTime(0.0005, t + 0.12);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ambienceGain ?? ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.13);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  private playChemicalDropletPlink(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running' || this.silenceRemainingSec > 0) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(1420, now + 0.045);
+      gain.gain.setValueAtTime(0.024, now);
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.055);
+      osc.connect(gain);
+      gain.connect(this.ambienceGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    } catch {
+      // Ignore
+    }
+  }
+
+  private playTinRoofRaindropPatter(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state !== 'running' || this.silenceRemainingSec > 0) return;
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1620 + Math.random() * 420, now);
+      osc.frequency.exponentialRampToValueAtTime(480, now + 0.025);
+      bp.type = 'bandpass';
+      bp.frequency.value = 1520;
+      bp.Q.value = 3.5;
+      gain.gain.setValueAtTime(0.028, now);
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + 0.03);
+      osc.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.ambienceGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.035);
+    } catch {
+      // Ignore
+    }
+  }
+
   private applyLocationAcousticProfile(loc: BureauLocationIdProtocol): void {
     if (!this.audioCtx || !this.rainFilter || !this.rainGain || !this.humGain) {
       return;
     }
     const now = this.audioCtx.currentTime;
-    if (loc === 'signal_cabin_4') {
-      // Outdoor wet tracks: brighter, louder monsoon downpour
-      this.rainFilter.frequency.setTargetAtTime(1850, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(0.42, now, 0.25);
-      this.humGain.gain.setTargetAtTime(0.012, now, 0.2);
-    } else if (loc === 'mortuary_annex') {
-      // Cold tiled indoor corridor: muffled distant rain + 50Hz fluorescent hum
-      this.rainFilter.frequency.setTargetAtTime(420, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(0.08, now, 0.25);
-      this.humGain.gain.setTargetAtTime(
-        this.fluorescentBlackout ? 0.0 : 0.055,
+    const profile = this.getAcousticProfileForLocation(loc);
+    this.rainFilter.frequency.setTargetAtTime(profile.rainCutoffHz, now, 0.25);
+    this.rainGain.gain.setTargetAtTime(profile.rainGain, now, 0.25);
+    this.humGain.gain.setTargetAtTime(profile.fluorescentHumGain, now, 0.2);
+    if (this.tinRoofGain) {
+      this.tinRoofGain.gain.setTargetAtTime(
+        profile.tinRoofResonanceGain,
         now,
-        0.2
+        0.25
       );
-    } else if (loc === 'quarters_14b') {
-      // Pitch-black apartment: tight rain on shutters, eerie quiet
-      this.rainFilter.frequency.setTargetAtTime(680, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(0.16, now, 0.25);
-      this.humGain.gain.setTargetAtTime(0.0, now, 0.2);
-    } else if (loc === 'parcel_godown') {
-      // Corrugated-tin roof warehouse: metallic rain resonance
-      this.rainFilter.frequency.setTargetAtTime(1550, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(0.36, now, 0.25);
-      this.humGain.gain.setTargetAtTime(0.018, now, 0.2);
-    } else {
-      // Bureau 13 HQ: cozy rain against north glass + subtle fan click
-      this.rainFilter.frequency.setTargetAtTime(920, now, 0.25);
-      this.rainGain.gain.setTargetAtTime(0.26, now, 0.25);
-      this.humGain.gain.setTargetAtTime(0.0, now, 0.2);
     }
   }
 
   /**
    * Advances procedural soundscape timers (ceiling-fan 3rd-rotation click,
-   * distant Secunderabad railway horn, and Silence Mechanic recovery).
+   * distant Secunderabad railway horn, site-specific yard clatter / tin-roof rain /
+   * darkroom chemical drips, and Silence Mechanic recovery).
    */
   public update(dtSec: number): void {
     if (this.disposed) return;
@@ -592,6 +883,36 @@ export class BureauAudioEngine {
       if (this.hornCooldownSec <= 0) {
         this.hornCooldownSec = 42 + Math.random() * 14;
         this.playDistantRailwayHorn();
+      }
+    }
+
+    // Signal Cabin 4 & Platform 6 Godown: distant railway yard rail-joint clatter
+    if (
+      this.currentLocationId === 'signal_cabin_4' ||
+      this.currentLocationId === 'parcel_godown'
+    ) {
+      this.yardClatterCooldownSec -= dtSec;
+      if (this.yardClatterCooldownSec <= 0) {
+        this.yardClatterCooldownSec = 14 + Math.random() * 9;
+        this.playDistantYardRailClatter();
+      }
+    }
+
+    // Platform 6 Godown: resonant metallic raindrop patter on corrugated tin roof
+    if (this.currentLocationId === 'parcel_godown') {
+      this.tinPatterCooldownSec -= dtSec;
+      if (this.tinPatterCooldownSec <= 0) {
+        this.tinPatterCooldownSec = 1.8 + Math.random() * 1.6;
+        this.playTinRoofRaindropPatter();
+      }
+    }
+
+    // Keshav's Quarters 14B: hushed darkroom chemical droplet plinks
+    if (this.currentLocationId === 'quarters_14b') {
+      this.chemicalDripCooldownSec -= dtSec;
+      if (this.chemicalDripCooldownSec <= 0) {
+        this.chemicalDripCooldownSec = 3.2 + Math.random() * 2.1;
+        this.playChemicalDropletPlink();
       }
     }
 
@@ -687,6 +1008,9 @@ export class BureauAudioEngine {
       voiceBannerMode: this.voiceBannerMode,
       radioPeersCount: this.lastRadioPeersCount,
       spatialPeersCount: this.lastSpatialPeersCount,
+      acousticProfile: this.getAcousticProfileForLocation(
+        this.currentLocationId
+      ),
     };
   }
 
@@ -700,6 +1024,8 @@ export class BureauAudioEngine {
       this.rainSource?.disconnect();
       this.humOsc50?.disconnect();
       this.humOsc100?.disconnect();
+      this.tinRoofFilter?.disconnect();
+      this.tinRoofGain?.disconnect();
       this.audioCtx?.close().catch(() => {});
     } catch {
       // Ignore
@@ -709,6 +1035,8 @@ export class BureauAudioEngine {
     this.ambienceGain = null;
     this.rainGain = null;
     this.rainFilter = null;
+    this.tinRoofFilter = null;
+    this.tinRoofGain = null;
     this.humGain = null;
     this.rainSource = null;
     this.humOsc50 = null;

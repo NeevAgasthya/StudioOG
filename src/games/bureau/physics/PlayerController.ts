@@ -74,6 +74,16 @@ export class BureauPlayerController {
   private readonly rayOriginScratch: [number, number, number] = [0, 0, 0];
   private readonly rayDirScratch: [number, number, number] = [0, 0, 1];
   private readonly eulerScratch = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly baseCamPosScratch = new THREE.Vector3();
+  private readonly baseCamQuatScratch = new THREE.Quaternion();
+  private readonly focusPosScratch = new THREE.Vector3();
+  private readonly focusLookAtScratch = new THREE.Vector3();
+  private readonly focusQuatScratch = new THREE.Quaternion();
+  private readonly focusMatScratch = new THREE.Matrix4();
+  private readonly upVecScratch = new THREE.Vector3(0, 1, 0);
+
+  private instrumentFocusActive = false;
+  private instrumentFocusBlend01 = 0;
 
   constructor(physics: BureauPhysicsWorld, reducedMotion = false) {
     this.physics = physics;
@@ -89,6 +99,49 @@ export class BureauPlayerController {
 
   public setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
+  }
+
+  /**
+   * Sets an optional world-space camera focus target for desk/wall forensic instruments
+   * so entering and exiting an instrument smoothly eases (`120–240ms`, instant if `reducedMotion`).
+   */
+  public setInstrumentFocusTarget(
+    target: {
+      readonly position: readonly [number, number, number];
+      readonly lookAt: readonly [number, number, number];
+    } | null
+  ): void {
+    if (!target) {
+      this.instrumentFocusActive = false;
+      if (this.reducedMotion) {
+        this.instrumentFocusBlend01 = 0;
+      }
+      return;
+    }
+    this.instrumentFocusActive = true;
+    this.focusPosScratch.set(
+      target.position[0],
+      target.position[1],
+      target.position[2]
+    );
+    this.focusLookAtScratch.set(
+      target.lookAt[0],
+      target.lookAt[1],
+      target.lookAt[2]
+    );
+    this.focusMatScratch.lookAt(
+      this.focusPosScratch,
+      this.focusLookAtScratch,
+      this.upVecScratch
+    );
+    this.focusQuatScratch.setFromRotationMatrix(this.focusMatScratch);
+    if (this.reducedMotion) {
+      this.instrumentFocusBlend01 = 1;
+    }
+  }
+
+  public getInstrumentFocusBlend01(): number {
+    return this.instrumentFocusBlend01;
   }
 
   public getViewMode(): BureauCameraViewMode {
@@ -157,6 +210,8 @@ export class BureauPlayerController {
     this.velX = 0;
     this.velY = 0;
     this.velZ = 0;
+    this.instrumentFocusActive = false;
+    this.instrumentFocusBlend01 = 0;
     this.setOrientation(yawRad, pitchRad);
   }
 
@@ -166,6 +221,19 @@ export class BureauPlayerController {
   public stepFixed(fixedDt: number, input: Readonly<PlayerInputState>): void {
     if (input.lookDeltaYawRad !== 0 || input.lookDeltaPitchRad !== 0) {
       this.applyLookDelta(input.lookDeltaYawRad, input.lookDeltaPitchRad);
+    }
+
+    // Smooth ~160ms exponential camera easing into/out of instruments
+    const targetFocusBlend = this.instrumentFocusActive ? 1 : 0;
+    if (this.reducedMotion) {
+      this.instrumentFocusBlend01 = targetFocusBlend;
+    } else {
+      const focusRate = 1 - Math.exp(-14 * fixedDt);
+      this.instrumentFocusBlend01 +=
+        (targetFocusBlend - this.instrumentFocusBlend01) * focusRate;
+      if (Math.abs(targetFocusBlend - this.instrumentFocusBlend01) < 0.002) {
+        this.instrumentFocusBlend01 = targetFocusBlend;
+      }
     }
 
     this.prevBodyPos[0] = this.currBodyPos[0];
@@ -375,6 +443,24 @@ export class BureauPlayerController {
       );
       this.eulerScratch.set(this.pitchRad, this.yawRad, 0, 'YXZ');
       camera.quaternion.setFromEuler(this.eulerScratch);
+    }
+
+    // Apply smooth cubic-eased instrument focus blend if active or easing out
+    if (this.instrumentFocusBlend01 > 0.001) {
+      const t = this.instrumentFocusBlend01;
+      const smoothT = t * t * (3 - 2 * t);
+      this.baseCamPosScratch.copy(camera.position);
+      this.baseCamQuatScratch.copy(camera.quaternion);
+      camera.position.lerpVectors(
+        this.baseCamPosScratch,
+        this.focusPosScratch,
+        smoothT
+      );
+      camera.quaternion.slerpQuaternions(
+        this.baseCamQuatScratch,
+        this.focusQuatScratch,
+        smoothT
+      );
     }
 
     const swayFactor = this.reducedMotion ? 0 : 1;

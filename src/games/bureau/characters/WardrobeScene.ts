@@ -8,7 +8,11 @@ import {
 import { AvatarAnimator } from './AvatarAnimator.ts';
 import { DetectiveAvatar } from './DetectiveAvatar.ts';
 
-export type WardrobePreviewPose = 'idle' | 'walk_stride' | 'voice_check';
+export type WardrobePreviewPose =
+  | 'idle'
+  | 'walk_stride'
+  | 'voice_check'
+  | 'inspect_clue';
 export type WardrobeCameraFocus = 'full_body' | 'portrait';
 
 /**
@@ -282,6 +286,12 @@ export class WardrobeScene {
     const speedMps = this.previewPose === 'walk_stride' ? 3.2 : 0;
     const voiceVol = this.previewPose === 'voice_check' ? 0.78 : 0;
     const subtleLookYaw = Math.sin(-this.turntableYawRad) * 0.35;
+    const gesturePose =
+      this.previewPose === 'inspect_clue'
+        ? 'studying_board'
+        : this.previewPose === 'voice_check'
+          ? 'conversing'
+          : 'default';
 
     this.animator.update({
       dtSec: dt,
@@ -291,6 +301,8 @@ export class WardrobeScene {
       lookYawOffsetRad: subtleLookYaw,
       lookPitchRad: 0.04,
       aimingTool: this.previewPose !== 'walk_stride',
+      heldTool: this.avatar.getConfig().heldTool,
+      gesturePose,
       voiceVolume01: voiceVol,
       reducedMotion,
     });

@@ -6,6 +6,7 @@ import {
   DetectiveAvatar,
   loadDetectiveWardrobeFromStorage,
 } from '../characters/DetectiveAvatar.ts';
+import { DetectiveNpcController } from '../characters/DetectiveNpcController.ts';
 import type { BureauEngine } from '../engine/BureauEngine.ts';
 import {
   type BureauInteractionSystem,
@@ -22,7 +23,11 @@ import {
   createDeveloperTrayLiquidMaterial,
   createRaindropWindowMaterial,
 } from './BureauOfficeShaders.ts';
-import { createSiteExhibitTexture } from './sites/SiteCommon.ts';
+import {
+  buildDetailedRaincoatWatcherParts,
+  createMonsoonNightSkyDome,
+  createSiteExhibitTexture,
+} from './sites/SiteCommon.ts';
 
 export interface BureauOfficeDimensions {
   readonly mainOffice: {
@@ -67,6 +72,7 @@ export interface BureauOfficeCallbacks {
   readonly onInspectItem?: (title: string, detail: string) => void;
   readonly onInteractProp?: (propId: string, title: string, detail: string) => void;
   readonly onCeilingFanClick?: (rotationNumber: number) => void;
+  readonly onNpcDialogue?: (speaker: string, line: string) => void;
 }
 
 export interface BureauOfficeHandles {
@@ -74,10 +80,15 @@ export interface BureauOfficeHandles {
   readonly playerAvatarMesh: THREE.Group;
   readonly detectiveAvatar: DetectiveAvatar;
   readonly detectiveAnimator: AvatarAnimator;
+  readonly detectiveNpc: DetectiveNpcController;
   readonly interactableObjects: readonly THREE.Object3D[];
   readonly spawnPoint: readonly [number, number, number];
   readonly darkroomCenterPoint: readonly [number, number, number];
-  readonly update: (dtSec: number, reducedMotion?: boolean) => void;
+  readonly update: (
+    dtSec: number,
+    reducedMotion?: boolean,
+    playerPosition?: readonly [number, number, number]
+  ) => void;
   readonly setLine2Ringing: (ringing: boolean) => void;
   readonly setFireEscapeLatchOpen: (open: boolean) => void;
   readonly flipCardboardBoxForAct3: (flipped: boolean) => void;
@@ -326,34 +337,44 @@ export function buildBureauOfficeScene(
   // =========================================================================
   // 1. MAIN OFFICE ARCHITECTURE (10.0m W x 8.0m D x 3.4m H, centered x:0, z:0)
   // =========================================================================
-  // Main worn teak floorboard slab + Darkroom floorboard slab
+  // Main worn teak floorboard slab (subdivided so under-furniture vertex AO bakes cleanly) + Darkroom floorboard slab
   pushBox(teakBatch, [10.4, 0.4, 8.4], [0, -0.2, 0], {
     collide: true,
-    segs: [4, 1, 4],
+    segs: [12, 1, 10],
   });
   pushBox(teakBatch, [4.4, 0.4, 4.4], [-7.0, -0.2, 0], {
     collide: true,
-    segs: [2, 1, 2],
+    segs: [4, 1, 4],
     aoRoomHalfW: 9.0,
     aoRoomHalfD: 2.0,
     aoCeilY: 3.2,
   });
 
-  // Subtle rain-damp floor specular sheen within 1.5m of the North Window (z: -4.0 to -2.5)
-  const dampFloorGeo = prepareMergedPart(
-    new THREE.BoxGeometry(4.8, 0.012, 1.55, 2, 1, 2),
-    { pos: [0, 0.006, -3.22] }
-  );
-  asphaltBatch.push(dampFloorGeo);
+  // Subtle rain-damp teak floorboard zone within 1.45m of the North Window (z: -3.95 to -2.50)
+  // Uses worn teak satin varnish (roughness 0.44-0.68) + thin iron sill condensation drip tray instead of wet plastic asphalt
+  pushBox(teakBatch, [4.5, 0.006, 1.42], [0, 0.003, -3.22], {
+    segs: [4, 1, 2],
+  });
+  pushBox(ironBatch, [4.26, 0.014, 0.09], [0, 0.007, -3.91], {
+    segs: [1, 1, 1],
+  });
 
   // Main Office Ceiling Slab (y = 3.40 interior face)
-  pushBox(plasterBatch, [10.4, 0.3, 8.4], [0, 3.55, 0], { collide: true });
+  pushBox(plasterBatch, [10.4, 0.3, 8.4], [0, 3.55, 0], {
+    collide: true,
+    segs: [4, 1, 4],
+  });
 
-  // 5 Exposed Colonial Dark-Wood Ceiling Beams
+  // 5 Exposed Colonial Dark-Wood Ceiling Beams + Wall Corbel Brackets & Iron Rivet Plates
   for (const bz of [-3.0, -1.5, 0.0, 1.5, 3.0]) {
     pushBox(teakBatch, [9.95, 0.16, 0.18], [0, 3.32, bz], {
       segs: [1, 1, 1],
     });
+    // East & West wall corbel brackets under each ceiling beam
+    pushBox(teakBatch, [0.22, 0.24, 0.22], [4.86, 3.16, bz], { segs: [1, 1, 1] });
+    pushBox(teakBatch, [0.22, 0.24, 0.22], [-4.86, 3.16, bz], { segs: [1, 1, 1] });
+    pushBox(ironBatch, [0.04, 0.18, 0.2], [4.75, 3.28, bz], { segs: [1, 1, 1] });
+    pushBox(ironBatch, [0.04, 0.18, 0.2], [-4.75, 3.28, bz], { segs: [1, 1, 1] });
   }
 
   // Ceiling Ventilation Grate directly above Corkboard (x: 0, y: 3.38, z: 3.2)
@@ -368,16 +389,16 @@ export function buildBureauOfficeScene(
   // South Wall (z = +4.0 interior)
   pushBox(plasterBatch, [10.48, 3.4, 0.24], [0, 1.7, 4.12], {
     collide: true,
-    segs: [4, 3, 1],
+    segs: [6, 3, 1],
   });
   // East Wall (x = +5.0 interior)
   pushBox(plasterBatch, [0.24, 3.4, 8.48], [5.12, 1.7, 0], {
     collide: true,
-    segs: [1, 3, 4],
+    segs: [1, 3, 6],
   });
   // North Wall (z = -4.0 interior) with 4.2m W x 2.2m H Tall Colonial Window Cutout (x in [-2.1, +2.1], y in [1.0, 3.2])
   pushBox(plasterBatch, [10.48, 1.0, 0.24], [0, 0.5, -4.12], {
-    segs: [4, 2, 1],
+    segs: [6, 2, 1],
   }); // Lower wall below sill
   pushBox(plasterBatch, [10.48, 0.24, 0.24], [0, 3.28, -4.12], {
     segs: [4, 1, 1],
@@ -394,13 +415,20 @@ export function buildBureauOfficeScene(
     halfExtents: [5.24, 1.7, 0.14],
   });
 
-  // Colonial Window Teak Sill & Oxidized Iron Mullions (4.2m W x 2.2m H)
-  pushBox(teakBatch, [4.42, 0.08, 0.38], [0, 1.0, -3.96], { segs: [1, 1, 1] });
-  pushBox(teakBatch, [4.42, 0.08, 0.3], [0, 3.18, -3.98], { segs: [1, 1, 1] });
+  // Colonial Window Teak Casing, Deep Sill & Oxidized Iron Mullions (4.2m W x 2.2m H)
+  pushBox(teakBatch, [4.46, 0.09, 0.42], [0, 1.0, -3.95], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [4.46, 0.09, 0.32], [0, 3.18, -3.97], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.11, 2.26, 0.28], [-2.16, 2.09, -3.96], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.11, 2.26, 0.28], [2.16, 2.09, -3.96], { segs: [1, 1, 1] });
   for (const mx of [-2.1, -0.7, 0.7, 2.1]) {
     pushBox(ironBatch, [0.06, 2.2, 0.08], [mx, 2.1, -4.0], { segs: [1, 1, 1] });
   }
   pushBox(ironBatch, [4.2, 0.05, 0.08], [0, 2.15, -4.0], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [4.2, 0.035, 0.07], [0, 1.56, -4.0], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [4.2, 0.035, 0.07], [0, 2.68, -4.0], { segs: [1, 1, 1] });
+  // Brass transom latches on window frame
+  pushBox(brassBatch, [0.05, 0.08, 0.05], [-0.7, 1.56, -3.95], { segs: [1, 1, 1] });
+  pushBox(brassBatch, [0.05, 0.08, 0.05], [0.7, 1.56, -3.95], { segs: [1, 1, 1] });
 
   // West Wall (x = -5.0 interior) with 1.4m wide Darkroom Doorway (z in [-0.70, +0.70], clear height 2.35m)
   pushBox(plasterBatch, [0.24, 3.4, 3.42], [-5.12, 1.7, -2.41], {
@@ -415,32 +443,67 @@ export function buildBureauOfficeScene(
     collide: true,
     segs: [1, 1, 1],
   });
-  // Darkroom Doorframe Jambs & Curtain Rod
-  pushBox(teakBatch, [0.3, 2.35, 0.08], [-5.06, 1.175, -0.74], { segs: [1, 1, 1] });
-  pushBox(teakBatch, [0.3, 2.35, 0.08], [-5.06, 1.175, 0.74], { segs: [1, 1, 1] });
-  pushBox(teakBatch, [0.3, 0.09, 1.56], [-5.06, 2.35, 0], { segs: [1, 1, 1] });
+  // Darkroom Doorframe Jambs, Transom Molding & Brass Curtain Rings on Iron Rod
+  pushBox(teakBatch, [0.3, 2.35, 0.09], [-5.06, 1.175, -0.74], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.3, 2.35, 0.09], [-5.06, 1.175, 0.74], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.32, 0.1, 1.58], [-5.06, 2.35, 0], { segs: [1, 1, 1] });
   pushBox(ironBatch, [0.04, 0.04, 1.5], [-5.02, 2.28, 0], { segs: [1, 1, 1] });
+  for (let ring = 0; ring < 6; ring++) {
+    pushBox(
+      brassBatch,
+      [0.055, 0.055, 0.018],
+      [-5.02, 2.28, -0.58 + ring * 0.22],
+      { segs: [1, 1, 1] }
+    );
+  }
 
   // Heavy Matte-Black Light-Tight Curtain pushed slightly aside (allows crimson safelight spill onto office floorboards)
-  for (let fold = 0; fold < 4; fold++) {
-    const zPos = -0.58 + fold * 0.14;
-    const xWobble = -5.04 + (fold % 2 === 0 ? 0.03 : -0.02);
-    pushBox(darkCurtainBatch, [0.06, 2.24, 0.14], [xWobble, 1.13, zPos], {
+  for (let fold = 0; fold < 5; fold++) {
+    const zPos = -0.60 + fold * 0.125;
+    const xWobble = -5.04 + (fold % 2 === 0 ? 0.032 : -0.024);
+    pushBox(darkCurtainBatch, [0.065, 2.24, 0.13], [xWobble, 1.13, zPos], {
       segs: [1, 2, 1],
     });
   }
-  // Tied-back right-side curtain fold leaving a 0.95m walkable + light-spill opening
-  pushBox(darkCurtainBatch, [0.08, 2.24, 0.2], [-5.04, 1.13, 0.6], {
+  // Tied-back right-side curtain fold + brass tieback hook leaving a 0.95m walkable + light-spill opening
+  pushBox(darkCurtainBatch, [0.085, 2.24, 0.21], [-5.04, 1.13, 0.6], {
     rot: [0.06, 0, 0],
     segs: [1, 2, 1],
   });
+  pushBox(brassBatch, [0.04, 0.04, 0.22], [-4.98, 1.05, 0.62], { segs: [1, 1, 1] });
 
-  // Darkened Teak Baseboards & Ceiling Cornice Moldings across Main Office
+  // Colonial Teak Baseboards, Chair-Rail Wainscot Trim (y = 1.02m), Wainscot Vertical Stiles & Ceiling Cornice Moldings
   pushBox(teakBatch, [10.0, 0.15, 0.06], [0, 0.075, 3.97], { segs: [1, 1, 1] });
   pushBox(teakBatch, [10.0, 0.15, 0.06], [0, 0.075, -3.97], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.06, 0.15, 8.0], [4.97, 0.075, 0], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.06, 0.15, 3.3], [-4.97, 0.075, -2.35], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.06, 0.15, 3.3], [-4.97, 0.075, 2.35], { segs: [1, 1, 1] });
+  // Horizontal Chair-Rail Wainscot Molding (y = 1.02m)
+  pushBox(teakBatch, [10.0, 0.065, 0.055], [0, 1.02, 3.97], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [10.0, 0.065, 0.055], [0, 1.02, -3.97], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.055, 0.065, 6.8], [4.97, 1.02, -0.55], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.055, 0.065, 2.1], [-4.97, 1.02, -1.78], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.055, 0.065, 3.2], [-4.97, 1.02, 2.35], { segs: [1, 1, 1] });
+  // Vertical Wainscot Panel Stiles (y = 0.15m..1.00m)
+  for (const wx of [-4.2, -2.6, -1.0, 1.0, 2.6, 4.2]) {
+    pushBox(teakBatch, [0.07, 0.86, 0.04], [wx, 0.56, 3.98], { segs: [1, 1, 1] });
+    pushBox(teakBatch, [0.07, 0.86, 0.04], [wx, 0.56, -3.98], { segs: [1, 1, 1] });
+  }
+  for (const wz of [-3.2, -1.8, -0.4, 1.0, 2.1]) {
+    pushBox(teakBatch, [0.04, 0.86, 0.07], [4.98, 0.56, wz], { segs: [1, 1, 1] });
+  }
+  for (const wz of [-2.3, -1.2, 1.2, 2.5, 3.6]) {
+    pushBox(teakBatch, [0.04, 0.86, 0.07], [-4.98, 0.56, wz], { segs: [1, 1, 1] });
+  }
+  // Corner Vertical Pilasters in all 4 room corners
+  for (const [cx, cz] of [
+    [-4.94, -3.94],
+    [4.94, -3.94],
+    [-4.94, 3.94],
+    [4.94, 3.94],
+  ] as const) {
+    pushBox(teakBatch, [0.11, 3.3, 0.11], [cx, 1.65, cz], { segs: [1, 1, 1] });
+  }
   // Ceiling Cornice Trim
   pushBox(teakBatch, [10.0, 0.11, 0.09], [0, 3.34, 3.96], { segs: [1, 1, 1] });
   pushBox(teakBatch, [10.0, 0.11, 0.09], [0, 3.34, -3.96], { segs: [1, 1, 1] });
@@ -488,11 +551,45 @@ export function buildBureauOfficeScene(
     segs: [1, 1, 2],
   });
   pushBox(tileBatch, [0.06, 0.72, 3.1], [-8.96, 1.24, 0], { segs: [1, 1, 2] });
+  // Brass gooseneck faucet + drain pipe on darkroom sink
+  pushBox(brassBatch, [0.16, 0.03, 0.03], [-8.86, 1.12, -1.25], { segs: [1, 1, 1] });
+  pushBox(brassBatch, [0.03, 0.22, 0.03], [-8.92, 1.01, -1.25], { segs: [1, 1, 1] });
+  // Chemical reagent bottles (Developer, Stop Bath, Fixer) & bamboo print tongs along sink counter
+  for (let b = 0; b < 4; b++) {
+    const bz = 1.15 + b * 0.095;
+    brassBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.036, 0.038, 0.16, 8), {
+        pos: [-8.78, 0.96, bz],
+      })
+    );
+    pushBox(manilaBatch, [0.01, 0.07, 0.05], [-8.74, 0.96, bz], { segs: [1, 1, 1] });
+  }
+  // Bamboo print tongs resting across tray ledges
+  pushBox(teakBatch, [0.18, 0.014, 0.022], [-8.34, 0.93, -0.44], {
+    rot: [0, 0.28, 0.12],
+    segs: [1, 1, 1],
+  });
+  pushBox(teakBatch, [0.18, 0.014, 0.022], [-8.34, 0.93, 0.44], {
+    rot: [0, -0.22, 0.12],
+    segs: [1, 1, 1],
+  });
+  // Analog darkroom timer clock on South darkroom counter/wall
+  pushBox(ironBatch, [0.16, 0.16, 0.08], [-8.78, 1.38, 1.18], { segs: [1, 1, 1] });
+  pushBox(manilaBatch, [0.015, 0.12, 0.12], [-8.69, 1.38, 1.18], { segs: [1, 1, 1] });
 
   // Darkroom North Counter for 35mm Film Enlarger (x: -6.85, z: -1.64)
   pushBox(teakBatch, [2.5, 0.88, 0.68], [-6.85, 0.44, -1.64], {
     collide: true,
     segs: [2, 1, 1],
+  });
+  // Boxes of Ilford silver-gelatin photo paper & negative contact sheets on enlarger counter
+  pushBox(manilaBatch, [0.28, 0.04, 0.22], [-6.12, 0.90, -1.62], {
+    rot: [0, 0.14, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(darkCurtainBatch, [0.27, 0.035, 0.21], [-6.10, 0.938, -1.60], {
+    rot: [0, -0.08, 0],
+    segs: [1, 1, 1],
   });
 
   // Taut Overhead Drying Wires with Clothespins & Hanging Film Strips (y = 2.42)
@@ -500,43 +597,117 @@ export function buildBureauOfficeScene(
     pushBox(ironBatch, [3.6, 0.012, 0.012], [-7.0, 2.42, wireZ], {
       segs: [1, 1, 1],
     });
-    for (let p = 0; p < 4; p++) {
-      const px = -8.1 + p * 0.72;
+    for (let p = 0; p < 5; p++) {
+      const px = -8.25 + p * 0.62;
       // Wooden clothespin + hanging silver-gelatin print strip
       pushBox(teakBatch, [0.025, 0.06, 0.02], [px, 2.41, wireZ], {
         segs: [1, 1, 1],
       });
       pushBox(manilaBatch, [0.16, 0.22, 0.008], [px, 2.27, wireZ], {
+        rot: [0, 0, (p % 2 === 0 ? 1 : -1) * 0.04],
         segs: [1, 1, 1],
       });
     }
   }
 
   // =========================================================================
-  // 3. EXTERIOR PARALLAX STREET DIORAMA (z: -4.5 to -18.0)
+  // 3. EXTERIOR PARALLAX STREET DIORAMA (z: -4.5 to -22.5)
   // =========================================================================
   // Wet Secunderabad Asphalt Road
-  pushBox(asphaltBatch, [22.0, 0.24, 15.0], [0, -0.14, -11.8], {
+  pushBox(asphaltBatch, [26.0, 0.24, 17.0], [0, -0.14, -12.5], {
     segs: [4, 1, 4],
   });
-  // Sidewalk curb across the street at Deccan Tea Stall
-  pushBox(plasterBatch, [18.0, 0.2, 3.2], [0, -0.02, -14.8], { segs: [2, 1, 1] });
+  // Near-side & far-side raised stone pavements and kerbs
+  pushBox(plasterBatch, [22.0, 0.18, 1.8], [0, -0.02, -5.2], { segs: [2, 1, 1] });
+  pushBox(ironBatch, [22.0, 0.2, 0.14], [0, -0.01, -6.12], { segs: [2, 1, 1] });
+  pushBox(plasterBatch, [22.0, 0.22, 3.6], [0, -0.01, -14.9], { segs: [2, 1, 1] });
+  pushBox(ironBatch, [22.0, 0.24, 0.16], [0, 0.0, -13.06], { segs: [2, 1, 1] });
 
-  // Tall 2700K Sodium Streetlamp Pole & Hood (x: 2.2, z: -8.5)
-  ironBatch.push(
-    prepareMergedPart(new THREE.CylinderGeometry(0.06, 0.09, 4.6, 8), {
-      pos: [2.2, 2.25, -8.5],
-    })
-  );
-  pushBox(ironBatch, [0.85, 0.08, 0.08], [1.82, 4.45, -8.5], { segs: [1, 1, 1] });
-  pushBox(brassBatch, [0.42, 0.14, 0.24], [1.45, 4.38, -8.5], { segs: [1, 1, 1] });
+  // Weathered painted lane center-line dashes & pedestrian crossing stripes on wet asphalt
+  for (let dash = -3; dash <= 3; dash++) {
+    pushBox(manilaBatch, [1.45, 0.012, 0.14], [dash * 2.6, -0.016, -9.6], {
+      segs: [1, 1, 1],
+    });
+  }
+  for (let zStripe = 0; zStripe < 5; zStripe++) {
+    pushBox(
+      manilaBatch,
+      [0.42, 0.012, 1.65],
+      [-2.8, -0.016, -7.1 - zStripe * 1.15],
+      { segs: [1, 1, 1] }
+    );
+  }
+  // Recessed cast-iron storm drainage grates along the kerb gutters
+  for (const gx of [-3.4, 0.4, 3.8]) {
+    pushBox(ironBatch, [0.68, 0.03, 0.42], [gx, -0.01, -12.78], { segs: [1, 1, 1] });
+    pushBox(darkCurtainBatch, [0.58, 0.035, 0.32], [gx, -0.008, -12.78], {
+      segs: [1, 1, 1],
+    });
+  }
+
+  // Tall 2700K Sodium Streetlamp Poles & Hoods (foreground right x: 2.2, z: -8.5 & far left x: -4.8, z: -12.6)
+  for (const [lx, lz, armDir] of [
+    [2.2, -8.5, -1],
+    [-4.8, -12.6, 1],
+  ] as const) {
+    ironBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.06, 0.095, 4.6, 8), {
+        pos: [lx, 2.25, lz],
+      }),
+      prepareMergedPart(new THREE.CylinderGeometry(0.13, 0.16, 0.48, 8), {
+        pos: [lx, 0.22, lz],
+      })
+    );
+    pushBox(ironBatch, [0.85, 0.08, 0.08], [lx + armDir * 0.38, 4.45, lz], {
+      segs: [1, 1, 1],
+    });
+    pushBox(brassBatch, [0.42, 0.14, 0.24], [lx + armDir * 0.75, 4.38, lz], {
+      segs: [1, 1, 1],
+    });
+  }
+
+  // Street Catenary Utility Poles & Sagging Overhead Power Wires across the vista
+  for (const px of [-6.4, 0.2, 6.6]) {
+    ironBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.055, 0.08, 5.4, 6), {
+        pos: [px, 2.65, -13.15],
+      })
+    );
+    pushBox(ironBatch, [1.05, 0.07, 0.07], [px, 5.05, -13.15], { segs: [1, 1, 1] });
+  }
+  for (const spanX of [-3.1, 3.4]) {
+    pushBox(ironBatch, [3.3, 0.02, 0.02], [spanX - 1.1, 4.92, -13.15], {
+      rot: [0, 0, -0.08],
+      segs: [1, 1, 1],
+    });
+    pushBox(ironBatch, [3.3, 0.02, 0.02], [spanX + 1.1, 4.92, -13.15], {
+      rot: [0, 0, 0.08],
+      segs: [1, 1, 1],
+    });
+  }
 
   // Shuttered Deccan Tea Stall across the road (z: -14.0)
-  // Back wall & corrugated shutter
-  pushBox(plasterBatch, [6.4, 3.4, 0.4], [-0.4, 1.7, -15.6], { segs: [2, 2, 1] });
+  // Back wall, cornice, counterledge, and corrugated rolling shutter
+  pushBox(plasterBatch, [6.4, 3.6, 0.45], [-0.4, 1.8, -15.6], { segs: [2, 2, 1] });
+  pushBox(plasterBatch, [6.68, 0.22, 0.62], [-0.4, 3.55, -15.55], { segs: [1, 1, 1] });
   pushBox(tileBatch, [4.2, 2.4, 0.12], [-0.8, 1.25, -15.28], { segs: [2, 2, 1] });
-  // Sloped Corrugated Awning over Tea Stall
-  pushBox(tileBatch, [5.6, 0.08, 2.3], [-0.6, 2.75, -14.25], {
+  pushBox(teakBatch, [4.35, 0.86, 0.58], [-0.8, 0.48, -14.95], { segs: [2, 1, 1] });
+  // Brass chai samovar / kettle & stacked wooden tea-stall crates beside counter
+  brassBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.13, 0.11, 0.36, 8), {
+      pos: [-2.15, 1.08, -14.92],
+    })
+  );
+  pushBox(teakBatch, [0.52, 0.38, 0.44], [-2.68, 0.28, -13.85], {
+    rot: [0, 0.14, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(teakBatch, [0.48, 0.34, 0.42], [-2.64, 0.64, -13.86], {
+    rot: [0, -0.18, 0],
+    segs: [1, 1, 1],
+  });
+  // Sloped Corrugated Awning over Tea Stall with iron support trusses
+  pushBox(tileBatch, [5.8, 0.09, 2.45], [-0.6, 2.75, -14.22], {
     rot: [0.18, 0, 0],
     segs: [4, 1, 1],
   });
@@ -546,35 +717,114 @@ export function buildBureauOfficeScene(
     segs: [2, 2, 2],
   });
 
-  // Tall Silhouette in a Grey Raincoat standing beneath the Tea Stall awning (x: -1.15, z: -13.6)
-  // Built from multi-part coat skirt, torso, upturned collar, brimmed hat, and cupped hands
-  darkCurtainBatch.push(
-    prepareMergedPart(new THREE.CylinderGeometry(0.18, 0.34, 1.18, 8), {
-      pos: [-1.15, 0.62, -13.6],
+  // Flanking Secunderabad Colonial Shopfronts (Left block x: -6.8 & Right block x: 6.2 at z: -15.4)
+  for (const [bx, bw] of [
+    [-6.9, 5.4],
+    [6.1, 5.6],
+  ] as const) {
+    pushBox(plasterBatch, [bw, 5.4, 1.4], [bx, 2.7, -15.8], { segs: [2, 2, 1] });
+    pushBox(plasterBatch, [bw + 0.3, 0.24, 1.65], [bx, 5.32, -15.75], {
+      segs: [1, 1, 1],
+    });
+    // Mid-level corrugated veranda awning & shuttered ground-floor shop bays
+    pushBox(tileBatch, [bw * 0.92, 0.08, 1.45], [bx, 2.62, -14.55], {
+      rot: [0.15, 0, 0],
+      segs: [2, 1, 1],
+    });
+    pushBox(teakBatch, [1.65, 2.25, 0.14], [bx - 1.1, 1.15, -15.06], {
+      segs: [1, 1, 1],
+    });
+    pushBox(teakBatch, [1.65, 2.25, 0.14], [bx + 1.1, 1.15, -15.06], {
+      segs: [1, 1, 1],
+    });
+    // Upper-story colonial arched window frames & warm lit window panes
+    for (const wxOff of [-1.25, 1.25]) {
+      pushBox(teakBatch, [0.88, 1.24, 0.14], [bx + wxOff, 3.92, -15.06], {
+        segs: [1, 1, 1],
+      });
+      pushBox(brassBatch, [0.68, 1.02, 0.16], [bx + wxOff, 3.92, -15.04], {
+        segs: [1, 1, 1],
+      });
+    }
+  }
+
+  // Parked Vintage Scooter Silhouette by the Tea Stall Kerb (x: -3.75, z: -12.9)
+  ironBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.21, 0.21, 0.09, 8), {
+      pos: [-4.15, 0.24, -12.9],
+      rot: [Math.PI * 0.5, 0.18, 0],
     }),
-    prepareMergedPart(new THREE.CapsuleGeometry(0.19, 0.44, 3, 7), {
-      pos: [-1.15, 1.36, -13.6],
+    prepareMergedPart(new THREE.CylinderGeometry(0.21, 0.21, 0.1, 8), {
+      pos: [-3.35, 0.24, -12.9],
+      rot: [Math.PI * 0.5, 0.18, 0],
     }),
-    prepareMergedPart(new THREE.SphereGeometry(0.135, 7, 6), {
-      pos: [-1.15, 1.76, -13.6],
-    }),
-    prepareMergedPart(new THREE.CylinderGeometry(0.24, 0.24, 0.025, 8), {
-      pos: [-1.15, 1.85, -13.6],
-    }),
-    prepareMergedPart(new THREE.CylinderGeometry(0.12, 0.14, 0.12, 8), {
-      pos: [-1.15, 1.91, -13.6],
+    prepareMergedPart(new THREE.SphereGeometry(0.24, 8, 6), {
+      pos: [-3.42, 0.46, -12.9],
     })
+  );
+  pushBox(ironBatch, [0.12, 0.58, 0.38], [-3.98, 0.54, -12.9], {
+    rot: [0, 0.18, -0.22],
+    segs: [1, 1, 1],
+  });
+  pushBox(darkCurtainBatch, [0.42, 0.12, 0.24], [-3.54, 0.62, -12.9], {
+    rot: [0, 0.18, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(brassBatch, [0.08, 0.1, 0.12], [-4.08, 0.88, -12.9], { segs: [1, 1, 1] });
+
+  // Weathered Railway Milepost ("SCR KM 14") on the right kerb (x: 3.15, z: -13.15)
+  pushBox(plasterBatch, [0.22, 0.92, 0.14], [3.15, 0.52, -13.15], { segs: [1, 1, 1] });
+  pushBox(brassBatch, [0.28, 0.34, 0.16], [3.15, 0.84, -13.15], { segs: [1, 1, 1] });
+
+  // Distant Secunderabad Monsoon Skyline, Rooftop Water Tanks & Yard 4 Signal Gantry silhouettes
+  pushBox(plasterBatch, [7.8, 6.8, 1.6], [-8.8, 3.3, -19.2], { segs: [1, 1, 1] });
+  pushBox(plasterBatch, [9.6, 6.2, 1.8], [0.6, 3.0, -21.4], { segs: [1, 1, 1] });
+  pushBox(plasterBatch, [8.4, 7.2, 1.6], [9.4, 3.5, -18.8], { segs: [1, 1, 1] });
+  // Rooftop parapet wall & cylindrical water-tank towers + Yard 4 overhead iron signal gantry
+  pushBox(plasterBatch, [3.2, 1.9, 2.2], [-6.2, 7.2, -19.2], { segs: [1, 1, 1] });
+  ironBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.68, 0.68, 1.35, 8), {
+      pos: [1.8, 6.8, -21.2],
+    }),
+    prepareMergedPart(new THREE.CylinderGeometry(0.62, 0.62, 1.25, 8), {
+      pos: [8.6, 7.7, -18.6],
+    })
+  );
+  pushBox(ironBatch, [0.22, 6.6, 0.22], [-4.8, 3.2, -17.4], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [0.22, 6.6, 0.22], [4.8, 3.2, -17.4], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [10.4, 0.28, 0.24], [0, 6.2, -17.4], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [0.28, 0.82, 0.28], [1.8, 6.65, -17.4], { segs: [1, 1, 1] });
+  pushBox(ironBatch, [0.28, 0.82, 0.28], [-1.8, 6.65, -17.4], { segs: [1, 1, 1] });
+  // Warm distant skyline lit windows on high-rise blocks
+  for (const [wx, wy, wz] of [
+    [-9.6, 4.8, -18.38],
+    [-7.8, 5.5, -18.38],
+    [-0.8, 4.9, -20.48],
+    [1.6, 4.9, -20.48],
+    [8.2, 5.4, -17.98],
+    [10.2, 4.6, -17.98],
+  ] as const) {
+    pushBox(brassBatch, [0.56, 0.78, 0.08], [wx, wy, wz], { segs: [1, 1, 1] });
+  }
+
+  // Tall Articulated Silhouette in a Grey Raincoat standing beneath the Tea Stall awning (x: -1.15, z: -13.6)
+  // Built from 17-part anatomical trench-coat silhouette (boots, shins, flared coat skirt, belted waist,
+  // double-breasted storm lapels, upturned collar, structured shoulders, bent arms, cupped hands, fedora brim & crown)
+  darkCurtainBatch.push(
+    ...buildDetailedRaincoatWatcherParts([-1.15, 0.08, -13.6], 0.08, true)
   );
 
   // =========================================================================
-  // 4. STATIC FURNITURE SHELLS (Desk, Chair, Side Stations, Stairwell Exit Door)
+  // 4. STATIC FURNITURE SHELLS & INTENTIONAL DETECTIVE STORYTELLING PROPS
   // =========================================================================
-  // Main Detective Desk (x: 0.4, z: -1.6, facing South)
+  // 4a. Main Detective Desk (x: 0.4, z: -1.6, facing South, desktop top at y = 0.80)
   pushBox(teakBatch, [1.9, 0.08, 0.9], [0.4, 0.76, -1.6], { segs: [2, 1, 1] });
   pushBox(teakBatch, [0.46, 0.72, 0.84], [-0.28, 0.36, -1.6], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.46, 0.72, 0.84], [1.08, 0.36, -1.6], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.92, 0.62, 0.06], [0.4, 0.42, -1.22], { segs: [1, 1, 1] });
-  // Brass drawer pulls on desk
+  // Leather desk blotter pad in center of main desk
+  pushBox(darkCurtainBatch, [0.74, 0.008, 0.48], [0.42, 0.804, -1.58], { segs: [1, 1, 1] });
+  // Brass drawer pulls & keyhole escutcheons on desk
   for (const dy of [0.22, 0.44, 0.62]) {
     pushBox(brassBatch, [0.14, 0.025, 0.025], [-0.28, dy, -1.17], { segs: [1, 1, 1] });
     pushBox(brassBatch, [0.14, 0.025, 0.025], [1.08, dy, -1.17], { segs: [1, 1, 1] });
@@ -588,38 +838,293 @@ export function buildBureauOfficeScene(
   // Detective Swivel Chair behind desk (x: 0.4, z: -2.28)
   pushBox(teakBatch, [0.52, 0.08, 0.5], [0.4, 0.46, -2.28], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.52, 0.56, 0.07], [0.4, 0.76, -2.5], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.06, 0.18, 0.42], [0.13, 0.58, -2.28], { segs: [1, 1, 1] });
+  pushBox(teakBatch, [0.06, 0.18, 0.42], [0.67, 0.58, -2.28], { segs: [1, 1, 1] });
   pushBox(ironBatch, [0.1, 0.44, 0.1], [0.4, 0.22, -2.28], { segs: [1, 1, 1] });
   physics.addStaticBox({
     center: [0.4, 0.5, -2.3],
     halfExtents: [0.28, 0.5, 0.28],
   });
 
-  // Banker's Lamp Brass Base & Stem on Desk (x: 0.78, z: -1.82)
+  // Banker's Lamp Brass Base, Stem, Pull-Chain & Shade on Desk (x: 0.78, z: -1.82)
   brassBatch.push(
-    prepareMergedPart(new THREE.CylinderGeometry(0.085, 0.105, 0.04, 8), {
+    prepareMergedPart(new THREE.CylinderGeometry(0.09, 0.11, 0.04, 10), {
       pos: [0.78, 0.82, -1.82],
     }),
-    prepareMergedPart(new THREE.CylinderGeometry(0.016, 0.02, 0.34, 6), {
+    prepareMergedPart(new THREE.CylinderGeometry(0.016, 0.022, 0.34, 8), {
       pos: [0.78, 0.99, -1.82],
+    }),
+    // Brass pull-chain with acorn fob
+    prepareMergedPart(new THREE.CylinderGeometry(0.004, 0.004, 0.11, 5), {
+      pos: [0.83, 1.07, -1.78],
+    }),
+    prepareMergedPart(new THREE.SphereGeometry(0.011, 6, 5), {
+      pos: [0.83, 1.01, -1.78],
+    }),
+    // Sculpted Banker's Lamp hood + East Wall Clock Bezel
+    prepareMergedPart(new THREE.CylinderGeometry(0.068, 0.15, 0.115, 10), {
+      pos: [0.78, 1.15, -1.82],
+    }),
+    prepareMergedPart(new THREE.CylinderGeometry(0.28, 0.29, 0.08, 16), {
+      pos: [4.94, 2.35, -0.5],
+      rot: [0, 0, Math.PI * 0.5],
     })
   );
 
   // Brass Ashtray on Desk (x: 0.96, y: 0.82, z: -1.36 — anchor for SMOKE_WISP)
+  // Includes smoldering cigarette & charred matchstick remnant resting in the tray
   brassBatch.push(
-    prepareMergedPart(new THREE.CylinderGeometry(0.085, 0.07, 0.036, 8), {
+    prepareMergedPart(new THREE.CylinderGeometry(0.085, 0.072, 0.036, 10), {
       pos: [0.96, 0.818, -1.36],
     })
   );
+  manilaBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.005, 0.005, 0.068, 6), {
+      pos: [0.945, 0.84, -1.355],
+      rot: [0.15, 0.42, 1.38],
+    })
+  );
+  darkCurtainBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.006, 0.006, 0.022, 6), {
+      pos: [0.972, 0.836, -1.368],
+      rot: [0.15, 0.42, 1.38],
+    })
+  );
 
-  // Reel-to-Reel Audio Desk Table (Southwest corner x: -3.2, z: 2.8)
+  // Main Desk Forensic Storytelling Props:
+  // (1) Stamped Ink Pad & Turned-Teak Rubber Hand Stamp (x: 0.16, z: -1.76)
+  pushBox(ironBatch, [0.11, 0.018, 0.08], [0.14, 0.809, -1.76], {
+    rot: [0, 0.18, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(darkCurtainBatch, [0.095, 0.008, 0.065], [0.14, 0.82, -1.76], {
+    rot: [0, 0.18, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(teakBatch, [0.075, 0.032, 0.042], [0.24, 0.816, -1.74], {
+    rot: [0, -0.25, 0],
+    segs: [1, 1, 1],
+  });
+  teakBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.014, 0.018, 0.065, 8), {
+      pos: [0.24, 0.858, -1.74],
+    })
+  );
+  // (2) Brass-Rimmed Forensic Magnifying Glass (x: 0.64, z: -1.44)
+  brassBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.058, 0.058, 0.014, 12), {
+      pos: [0.64, 0.812, -1.44],
+    })
+  );
+  tileBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.048, 0.048, 0.008, 10), {
+      pos: [0.64, 0.814, -1.44],
+    })
+  );
+  teakBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.009, 0.012, 0.11, 6), {
+      pos: [0.685, 0.812, -1.37],
+      rot: [Math.PI * 0.5, 0, -0.58],
+    })
+  );
+  // (3) Ceramic Coffee Mug with Dark Coffee & Faint Saucer Stain Ring (x: -0.24, z: -1.44)
+  teakBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.064, 0.064, 0.003, 12), {
+      pos: [-0.26, 0.802, -1.43],
+    })
+  );
+  tileBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.044, 0.038, 0.098, 10), {
+      pos: [-0.24, 0.849, -1.44],
+    })
+  );
+  darkCurtainBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.038, 0.038, 0.006, 10), {
+      pos: [-0.24, 0.896, -1.44],
+    })
+  );
+  pushBox(tileBatch, [0.026, 0.058, 0.014], [-0.292, 0.85, -1.44], { segs: [1, 1, 1] });
+  // (4) Open Lined Investigation Notepad & Brass Fountain Pen on Desk Blotter (x: 0.34, z: -1.46)
+  pushBox(manilaBatch, [0.19, 0.014, 0.24], [0.34, 0.812, -1.46], {
+    rot: [0, -0.14, 0],
+    segs: [1, 1, 1],
+  });
+  brassBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.005, 0.004, 0.14, 6), {
+      pos: [0.41, 0.822, -1.44],
+      rot: [Math.PI * 0.5, 0, 0.36],
+    })
+  );
+
+  // 4b. North-East Steel Filing Cabinets (x: 3.35, z: -3.58) with Half-Open Drawers, Protruding Manila Folder Tabs & Banker Boxes
+  // Positioned cleanly on the North-East pier outside all 15 raycast corridors and preserving >2.1m walkways
+  for (const cabX of [3.02, 3.68]) {
+    // Main oxidized-steel 4-drawer cabinet housing (0.60m W x 1.36m H x 0.56m D)
+    pushBox(ironBatch, [0.6, 1.36, 0.56], [cabX, 0.68, -3.62], { segs: [1, 2, 1] });
+    for (let d = 0; d < 4; d++) {
+      const drawerY = 0.21 + d * 0.31;
+      // Pull out top-middle drawers slightly on each cabinet to reveal manila case folders inside
+      const isHalfOpen = (cabX < 3.3 && d === 2) || (cabX > 3.3 && d === 3);
+      const pullOutZ = isHalfOpen ? 0.21 : 0.02;
+      const drawerZ = -3.33 + pullOutZ;
+      pushBox(ironBatch, [0.54, 0.27, 0.04], [cabX, drawerY, drawerZ], {
+        segs: [1, 1, 1],
+      });
+      // Brass index label holder & handle pull on every drawer front
+      pushBox(brassBatch, [0.11, 0.045, 0.015], [cabX, drawerY + 0.05, drawerZ + 0.022], {
+        segs: [1, 1, 1],
+      });
+      pushBox(brassBatch, [0.14, 0.022, 0.025], [cabX, drawerY - 0.03, drawerZ + 0.025], {
+        segs: [1, 1, 1],
+      });
+      if (isHalfOpen) {
+        // Drawer side rails & protruding tabbed manila case folders inside the open drawer
+        pushBox(ironBatch, [0.52, 0.18, 0.22], [cabX, drawerY - 0.03, -3.33 + pullOutZ * 0.5], {
+          segs: [1, 1, 1],
+        });
+        for (let tab = 0; tab < 5; tab++) {
+          const tabZ = -3.39 + tab * 0.038;
+          const tabOffset = ((tab % 3) - 1) * 0.11;
+          pushBox(manilaBatch, [0.46, 0.21, 0.012], [cabX, drawerY + 0.03, tabZ], {
+            rot: [0.06, 0, 0],
+            segs: [1, 1, 1],
+          });
+          pushBox(
+            manilaBatch,
+            [0.11, 0.045, 0.012],
+            [cabX + tabOffset, drawerY + 0.145, tabZ],
+            { segs: [1, 1, 1] }
+          );
+        }
+      }
+    }
+  }
+  // Stacked Archival Banker Boxes atop the Steel Filing Cabinets (y = 1.36..1.84)
+  pushBox(manilaBatch, [0.44, 0.26, 0.36], [2.98, 1.49, -3.60], {
+    rot: [0, 0.08, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(teakBatch, [0.46, 0.045, 0.38], [2.98, 1.61, -3.60], {
+    rot: [0, 0.08, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(manilaBatch, [0.42, 0.24, 0.34], [3.66, 1.48, -3.58], {
+    rot: [0, -0.12, 0],
+    segs: [1, 1, 1],
+  });
+  pushBox(manilaBatch, [0.38, 0.22, 0.32], [3.64, 1.71, -3.59], {
+    rot: [0, 0.05, 0],
+    segs: [1, 1, 1],
+  });
+  physics.addStaticBox({
+    center: [3.35, 0.72, -3.56],
+    halfExtents: [0.68, 0.72, 0.36],
+  });
+
+  // 4c. Wall Shelving with South Central Railway Reference Timetables & Spare 35mm Metal Film Canisters
+  // Mounted on East Wall at z = 0.68 (between Clock/Box at z = -0.5 and Dispatch Map at z = 2.0)
+  for (const shelfY of [1.42, 1.88]) {
+    pushBox(teakBatch, [0.26, 0.04, 1.08], [4.85, shelfY, 0.68], { segs: [1, 1, 1] });
+    pushBox(ironBatch, [0.22, 0.14, 0.03], [4.87, shelfY - 0.08, 0.24], { segs: [1, 1, 1] });
+    pushBox(ironBatch, [0.22, 0.14, 0.03], [4.87, shelfY - 0.08, 1.12], { segs: [1, 1, 1] });
+  }
+  // Row of bound Railway Reference Timetables & Ledger Binders on lower shelf (y = 1.44..1.72)
+  for (let bk = 0; bk < 7; bk++) {
+    const bz = 0.26 + bk * 0.075;
+    const bh = 0.22 + (bk % 3) * 0.025;
+    const tilt = bk === 6 ? -0.22 : 0;
+    const targetBatch = bk % 3 === 0 ? teakBatch : bk % 3 === 1 ? manilaBatch : darkCurtainBatch;
+    pushBox(targetBatch, [0.18, bh, 0.048], [4.86, 1.44 + bh * 0.5, bz + (tilt ? 0.04 : 0)], {
+      rot: [tilt, 0, 0],
+      segs: [1, 1, 1],
+    });
+  }
+  // Spare 35mm Metal Film Canisters & Archival Negative Boxes on lower & upper shelves
+  for (let c = 0; c < 5; c++) {
+    const cz = 0.88 + c * 0.055;
+    ironBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.022, 0.022, 0.058, 8), {
+        pos: [4.84, 1.469, cz],
+      })
+    );
+    brassBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.024, 0.024, 0.01, 8), {
+        pos: [4.84, 1.502, cz],
+      })
+    );
+  }
+  // Stacked archival banker boxes & film canister tins on upper shelf (y = 1.90)
+  pushBox(manilaBatch, [0.21, 0.16, 0.34], [4.85, 1.98, 0.46], { segs: [1, 1, 1] });
+  pushBox(manilaBatch, [0.21, 0.14, 0.30], [4.85, 1.97, 0.86], {
+    rot: [0, -0.08, 0],
+    segs: [1, 1, 1],
+  });
+  for (let tin = 0; tin < 3; tin++) {
+    ironBatch.push(
+      prepareMergedPart(new THREE.CylinderGeometry(0.075, 0.075, 0.024, 10), {
+        pos: [4.85, 2.055 + tin * 0.026, 0.86],
+      })
+    );
+  }
+
+  // 4d. Turned-Teak Coat Rack with Trench Coat & Detective Fedora by Stairwell Exit Door (x: 4.54, z: 3.52)
+  teakBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.032, 0.045, 1.84, 8), {
+      pos: [4.54, 0.92, 3.52],
+    })
+  );
+  for (let leg = 0; leg < 4; leg++) {
+    const ang = (leg / 4) * Math.PI * 2 + Math.PI * 0.25;
+    pushBox(
+      teakBatch,
+      [0.32, 0.045, 0.045],
+      [4.54 + Math.cos(ang) * 0.14, 0.08, 3.52 + Math.sin(ang) * 0.14],
+      { rot: [0, -ang, -0.35], segs: [1, 1, 1] }
+    );
+    pushBox(
+      brassBatch,
+      [0.12, 0.022, 0.022],
+      [4.54 + Math.cos(ang) * 0.07, 1.66, 3.52 + Math.sin(ang) * 0.07],
+      { rot: [0, -ang, 0.42], segs: [1, 1, 1] }
+    );
+  }
+  // Draped monsoon trench coat hanging from the coat rack hook + brimmed fedora hat on top crown
+  darkCurtainBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.09, 0.18, 0.92, 8), {
+      pos: [4.47, 1.16, 3.48],
+      rot: [0.06, 0, 0.08],
+    }),
+    prepareMergedPart(new THREE.CylinderGeometry(0.16, 0.16, 0.022, 10), {
+      pos: [4.54, 1.85, 3.52],
+      rot: [0.12, 0, -0.1],
+    })
+  );
+  teakBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.095, 0.11, 0.11, 10), {
+      pos: [4.54, 1.91, 3.52],
+      rot: [0.12, 0, -0.1],
+    })
+  );
+
+  // Reel-to-Reel Audio Desk Table (Southwest corner x: -3.2, z: 2.8) + Stacked Magnetic Tape Boxes
   pushBox(teakBatch, [1.28, 0.78, 0.68], [-3.2, 0.39, 2.8], {
     collide: true,
     segs: [1, 1, 1],
   });
+  for (let tb = 0; tb < 3; tb++) {
+    pushBox(manilaBatch, [0.22, 0.024, 0.22], [-3.66, 0.792 + tb * 0.026, 2.76], {
+      rot: [0, tb * 0.14 - 0.1, 0],
+      segs: [1, 1, 1],
+    });
+  }
 
-  // Archivist CRT Desk Table (Southeast corner x: 3.2, z: 2.8)
+  // Archivist CRT Desk Table (Southeast corner x: 3.2, z: 2.8) + Railway Log Binder & Floppy Stack
   pushBox(teakBatch, [1.28, 0.78, 0.68], [3.2, 0.39, 2.8], {
     collide: true,
+    segs: [1, 1, 1],
+  });
+  pushBox(manilaBatch, [0.24, 0.045, 0.30], [2.72, 0.802, 2.78], {
+    rot: [0, 0.18, 0],
     segs: [1, 1, 1],
   });
 
@@ -633,8 +1138,22 @@ export function buildBureauOfficeScene(
   pushBox(teakBatch, [0.08, 1.86, 0.09], [-1.7, 1.75, 3.94], { segs: [1, 1, 1] });
   pushBox(teakBatch, [0.08, 1.86, 0.09], [1.7, 1.75, 3.94], { segs: [1, 1, 1] });
 
+  // Center Office Rug merged into teakBatch & Curled Sticky Note merged into manilaBatch
+  teakBatch.push(
+    prepareMergedPart(
+      new THREE.BoxGeometry(3.2, 0.008, 2.2, 4, 1, 4),
+      { pos: [0, 0.004, 0.25] },
+      { minCreaseFactor: 0.42 }
+    )
+  );
+  manilaBatch.push(
+    prepareMergedPart(new THREE.BoxGeometry(0.11, 0.008, 0.11), {
+      pos: [0.2, 0.808, -1.38],
+      rot: [0.06, -0.22, 0.04],
+    })
+  );
+
   // Taut 3D Oxblood Red String on Corkboard (merged cylinder segments across evidence pins)
-  const redStringParts: THREE.BufferGeometry[] = [];
   const addRedStringSegment = (
     a: readonly [number, number, number],
     b: readonly [number, number, number]
@@ -649,7 +1168,7 @@ export function buildBureauOfficeScene(
       dir
     );
     const euler = new THREE.Euler().setFromQuaternion(quat);
-    redStringParts.push(
+    darkCurtainBatch.push(
       prepareMergedPart(new THREE.CylinderGeometry(0.006, 0.006, len, 5), {
         pos: [mid.x, mid.y, mid.z],
         rot: [euler.x, euler.y, euler.z],
@@ -661,7 +1180,45 @@ export function buildBureauOfficeScene(
   addRedStringSegment([-0.92, 1.88, 3.88], [0.22, 1.38, 3.88]);
   addRedStringSegment([0.22, 1.38, 3.88], [1.08, 1.38, 3.88]);
 
-  // Emit all merged static architecture & furniture meshes (only 9 draw calls total!)
+  // Coiled phone cord, radio whip antenna, and CRT desktop mouse merged into static world batches
+  darkCurtainBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 6), {
+      pos: [0.04 - 0.14, 0.8 + 0.065, -1.46 + 0.02],
+      rot: [0.45, 0, 0.35],
+    })
+  );
+  ironBatch.push(
+    prepareMergedPart(new THREE.CylinderGeometry(0.004, 0.006, 0.36, 5), {
+      pos: [-2.4 + 0.14, 1.0 + 0.34, -3.72 - 0.05],
+      rot: [0, 0, -0.22],
+    })
+  );
+  pushBox(manilaBatch, [0.065, 0.028, 0.105], [3.2 + 0.33, 0.78 + 0.018, 2.8 - 0.18], {
+    rot: [0, -0.12, 0],
+    segs: [1, 1, 1],
+  });
+
+  // Overcast Monsoon Night Sky Dome behind the North Window street vista (merged into static batch for 0 extra draw calls)
+  const hqSkyDomeMesh = createMonsoonNightSkyDome(
+    registerMaterial,
+    38,
+    'HQ_ExteriorMonsoonSkyDome'
+  );
+  const rawSkyGeo = hqSkyDomeMesh.geometry;
+  const nonIndexedSkyGeo = rawSkyGeo.index
+    ? rawSkyGeo.toNonIndexed()
+    : rawSkyGeo.clone();
+  rawSkyGeo.dispose();
+  nonIndexedSkyGeo.scale(-1, 1, 1);
+  nonIndexedSkyGeo.translate(0, -1.5, 0);
+  nonIndexedSkyGeo.computeVertexNormals();
+  asphaltBatch.push(nonIndexedSkyGeo);
+
+  const hqSkyDomeAnchor = new THREE.Group();
+  hqSkyDomeAnchor.name = 'HQ_ExteriorMonsoonSkyDome';
+  roomRoot.add(hqSkyDomeAnchor);
+
+  // Emit all merged static architecture & furniture meshes (only 8 draw calls total!)
   roomRoot.add(
     createMergedMesh('HQ_MergedPlasterShell', plasterBatch, plasterMat, {
       castShadow: false,
@@ -696,10 +1253,6 @@ export function buildBureauOfficeScene(
     createMergedMesh('HQ_MergedHangingFilmAndPaper', manilaBatch, manilaMat, {
       castShadow: false,
       receiveShadow: true,
-    }),
-    createMergedMesh('HQ_CorkboardOxbloodRedString', redStringParts, redStringMat, {
-      castShadow: false,
-      receiveShadow: false,
     })
   );
 
@@ -730,25 +1283,14 @@ export function buildBureauOfficeScene(
   chalkDecal.position.set(0.95, 1.56, -12.94);
   roomRoot.add(chalkDecal);
 
-  // 5c. Flickering Orange Match Flame cupped by Raincoat Silhouette
-  const matchFlameMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.048, 6, 5),
-    matchFlameMat
-  );
+  // 5c. Flickering Orange Match Flame cupped by Raincoat Silhouette (sculpted teardrop)
+  const matchFlameGeo = new THREE.ConeGeometry(0.028, 0.082, 6);
+  const matchFlameMesh = new THREE.Mesh(matchFlameGeo, matchFlameMat);
   matchFlameMesh.name = 'TeaStallMatchFlame';
-  matchFlameMesh.position.set(-1.12, 1.44, -13.38);
+  matchFlameMesh.position.set(-1.12, 1.45, -13.38);
   roomRoot.add(matchFlameMesh);
 
-  // 5d. Glowing Banker's Lamp Shade on Main Detective Desk (x: 0.78, y: 1.15, z: -1.82)
-  const bankerShadeMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065, 0.145, 0.11, 10),
-    bankerShadeMat
-  );
-  bankerShadeMesh.name = 'BankersLampTungstenShade';
-  bankerShadeMesh.position.set(0.78, 1.15, -1.82);
-  roomRoot.add(bankerShadeMesh);
-
-  // 5e. 3-Blade Vintage Ceiling Fan (x: 0, y: 2.95, z: 0) — 1 merged rotating mesh!
+  // 5d. 3-Blade Vintage Ceiling Fan (x: 0, y: 2.95, z: 0) — 1 merged rotating mesh!
   const fanParts: THREE.BufferGeometry[] = [
     prepareMergedPart(new THREE.CylinderGeometry(0.03, 0.03, 0.44, 6), {
       pos: [0, 0.22, 0],
@@ -808,21 +1350,6 @@ export function buildBureauOfficeScene(
   );
   visitorChairMesh.position.set(-1.55, 0, -0.45);
   roomRoot.add(visitorChairMesh);
-
-  const officeRugMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 2.2),
-    registerMaterial(
-      new THREE.MeshStandardMaterial({
-        color: '#3A2A24',
-        roughness: 0.95,
-      })
-    )
-  );
-  officeRugMesh.name = 'BureauCenterOfficeRug';
-  officeRugMesh.rotation.x = -Math.PI * 0.5;
-  officeRugMesh.position.set(0, 0.008, 0.25);
-  officeRugMesh.receiveShadow = true;
-  roomRoot.add(officeRugMesh);
 
   const footprintsTex = registerTexture(
     createSiteExhibitTexture('muddy_footprints_decal')
@@ -889,7 +1416,7 @@ export function buildBureauOfficeScene(
   roomRoot.add(mottoMesh);
   registerInteractable(mottoMesh, {
     id: 'darkroom_motto',
-    promptLabel: '[E] Read Darkroom Motto',
+    promptLabel: '[E] Darkroom Motto Plaque — Read Inscription',
     subtitle: 'Framed Plaque · Above Crimson Darkroom',
     category: 'evidence',
     title: 'Darkroom Threshold Motto',
@@ -920,6 +1447,10 @@ export function buildBureauOfficeScene(
     prepareMergedPart(new THREE.CylinderGeometry(0.034, 0.038, 0.05, 8), {
       pos: [0.12, 0.125, -0.045],
     }),
+    // Line 1 steady LED indicator dome
+    prepareMergedPart(new THREE.SphereGeometry(0.013, 6, 5), {
+      pos: [-0.07, 0.115, 0.088],
+    }),
   ];
   phoneGroup.add(
     createMergedMesh('RotaryPhoneBody', phoneBodyParts, darkCurtainMat, {
@@ -928,35 +1459,18 @@ export function buildBureauOfficeScene(
     })
   );
 
-  // Line 1 Green LED + Line 2 Red Bulb
-  const line1Led = new THREE.Mesh(
-    new THREE.SphereGeometry(0.013, 6, 5),
-    line1GreenLedMat
-  );
-  line1Led.position.set(-0.07, 0.115, 0.088);
+  // Line 2 Red Bulb (pulses dynamically when Line 2 rings)
   const line2Bulb = new THREE.Mesh(
     new THREE.SphereGeometry(0.017, 6, 5),
     line2RedBulbMat
   );
   line2Bulb.position.set(0.07, 0.115, 0.088);
-
-  // Curled Yellow Sticky Note taped to phone base
-  const stickyTex = registerTexture(createBureauSignageTexture('sticky_note_line2'));
-  const stickyMat = registerMaterial(
-    new THREE.MeshStandardMaterial({ map: stickyTex, roughness: 0.85 })
-  );
-  const stickyNoteMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, 0.008, 0.11),
-    stickyMat
-  );
-  stickyNoteMesh.position.set(0.16, 0.008, 0.08);
-  stickyNoteMesh.rotation.set(0.06, -0.22, 0.04);
-  phoneGroup.add(line1Led, line2Bulb, stickyNoteMesh);
+  phoneGroup.add(line2Bulb);
   roomRoot.add(phoneGroup);
 
   registerInteractable(phoneGroup, {
     id: 'rotary_phone_line_2',
-    promptLabel: '[E] Inspect Rotary Phone & Sticky Note',
+    promptLabel: '[E] Rotary Phone — Answer Line 2',
     subtitle: 'Line 1 (Active) · Line 2 (Dead Intercom)',
     category: 'telephone',
     title: 'Rotary Phone — Line 2 Sticky Note',
@@ -989,7 +1503,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(slrCameraMesh, {
     id: 'slr_camera_desk',
-    promptLabel: '[E] Inspect 35mm SLR Telephoto Camera',
+    promptLabel: '[E] 35mm SLR Camera — Equip Telephoto Viewfinder',
     subtitle: 'Bureau Field Camera · 135mm Prime Lens',
     category: 'instrument',
     title: '35mm SLR Telephoto Camera',
@@ -1019,7 +1533,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(deskDossiersMesh, {
     id: 'desk_dossiers',
-    promptLabel: '[E] Inspect Case 01 Dossiers',
+    promptLabel: '[E] Case 01 Dossiers — Inspect Intake Files',
     subtitle: 'Bureau 13 · Secunderabad Yard 4 Intake',
     category: 'evidence',
     title: 'Case 01 — The Exposure (Intake Dossier)',
@@ -1036,23 +1550,18 @@ export function buildBureauOfficeScene(
   clockGroup.name = 'BrokenBrassRailwayWallClock';
   clockGroup.position.set(4.94, 2.35, -0.5);
 
-  const clockBezel = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.29, 0.08, 16),
-    brassMat
-  );
-  clockBezel.rotation.z = Math.PI * 0.5;
   const clockDial = new THREE.Mesh(
     new THREE.CircleGeometry(0.245, 16),
     clockFaceMat
   );
   clockDial.position.set(-0.044, 0, 0);
   clockDial.rotation.y = -Math.PI * 0.5;
-  clockGroup.add(clockBezel, clockDial);
+  clockGroup.add(clockDial);
   roomRoot.add(clockGroup);
 
   registerInteractable(clockGroup, {
     id: 'railway_wall_clock',
-    promptLabel: '[E] Inspect Broken Railway Clock',
+    promptLabel: '[E] Broken Railway Clock — Inspect 11:42 Hands',
     subtitle: 'Frozen at 11:42 · Cracked Glass',
     category: 'evidence',
     title: 'Broken Brass Railway Wall Clock',
@@ -1082,7 +1591,7 @@ export function buildBureauOfficeScene(
   let boxFlippedForAct3 = false;
   registerInteractable(cardboardBoxMesh, {
     id: 'prev_tenant_box',
-    promptLabel: '[E] Inspect Cardboard Box',
+    promptLabel: '[E] Cardboard Box — Inspect Underside',
     subtitle: 'Labeled "Prev. Tenant — Room 13"',
     category: 'evidence',
     title: 'Dusty Cardboard Box ("Prev. Tenant — Room 13")',
@@ -1113,12 +1622,12 @@ export function buildBureauOfficeScene(
 
   registerInteractable(dispatchMapMesh, {
     id: 'dispatch_map',
-    promptLabel: '[E] Inspect Secunderabad Dispatch Map',
+    promptLabel: '[E] Secunderabad Dispatch Map — Travel to Field Sites',
     subtitle: '4 Active Field Sites · Brass Pins',
     category: 'evidence',
     title: 'Secunderabad Division Dispatch Map',
     detail:
-      'Four gleaming brass pins mark tonight\'s active field sites: (1) Secunderabad Railway Yard 4, (2) Deccan Tea Stall, (3) Jubilee Mortuary, and (4) Mint Compound Darkroom.',
+      'Four gleaming brass pins mark tonight\'s active field sites: (1) Signal Cabin 4 & Rainy Tracks, (2) Gandhi Hospital Old Mortuary Annex, (3) Keshav\'s Abandoned Quarters 14B, and (4) Platform 6 Parcel Godown.',
   });
 
   // --- PROP 8: Giant 3D Corkboard on South Wall (3.4m W x 1.8m H, x: 0, y: 1.75, z: 3.92) ---
@@ -1137,7 +1646,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(corkboardMesh, {
     id: 'forensic_corkboard',
-    promptLabel: '[E] Inspect Bureau 13 Corkboard',
+    promptLabel: '[E] Investigation Corkboard — Pin & Connect Clues',
     subtitle: 'Lost Property · Missing Persons · ₹500 Advance',
     category: 'evidence',
     title: 'Bureau 13 Case Board',
@@ -1154,9 +1663,12 @@ export function buildBureauOfficeScene(
     prepareMergedPart(new THREE.BoxGeometry(0.68, 0.22, 0.42), {
       pos: [0, 0.11, 0],
     }),
-    // Warm amber VU meter console + rotary knobs
+    // Warm amber VU meter console + tape head bridge + rotary knobs
     prepareMergedPart(new THREE.BoxGeometry(0.24, 0.08, 0.04), {
       pos: [0, 0.14, -0.21],
+    }),
+    prepareMergedPart(new THREE.BoxGeometry(0.16, 0.045, 0.05), {
+      pos: [0, 0.235, -0.11],
     }),
     prepareMergedPart(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 8), {
       pos: [-0.22, 0.1, -0.22],
@@ -1166,6 +1678,10 @@ export function buildBureauOfficeScene(
       pos: [0.22, 0.1, -0.22],
       rot: [Math.PI * 0.5, 0, 0],
     }),
+    // Take-up reel merged into chassis
+    prepareMergedPart(new THREE.CylinderGeometry(0.115, 0.115, 0.025, 12), {
+      pos: [0.16, 0.24, 0.02],
+    }),
   ];
   audioDeckGroup.add(
     createMergedMesh('ReelToReelChassis', deckChassisParts, ironMat, {
@@ -1174,23 +1690,19 @@ export function buildBureauOfficeScene(
     })
   );
 
-  // Two spinning 3D magnetic tape reels
+  // Spinning 3D magnetic supply tape reel
   const reelGeoLeft = new THREE.CylinderGeometry(0.115, 0.115, 0.025, 12);
   const leftTapeReel = new THREE.Mesh(reelGeoLeft, brassMat);
   leftTapeReel.name = 'AudioDeckLeftReel';
   leftTapeReel.position.set(-0.16, 0.24, 0.02);
+  const rightTapeReel = leftTapeReel;
 
-  const reelGeoRight = new THREE.CylinderGeometry(0.115, 0.115, 0.025, 12);
-  const rightTapeReel = new THREE.Mesh(reelGeoRight, brassMat);
-  rightTapeReel.name = 'AudioDeckRightReel';
-  rightTapeReel.position.set(0.16, 0.24, 0.02);
-
-  audioDeckGroup.add(leftTapeReel, rightTapeReel);
+  audioDeckGroup.add(leftTapeReel);
   roomRoot.add(audioDeckGroup);
 
   registerInteractable(audioDeckGroup, {
     id: 'reel_to_reel_deck',
-    promptLabel: '[E] Inspect Reel-to-Reel Audio Desk',
+    promptLabel: '[E] Reel-to-Reel Audio Deck — Scrub & Filter Tape',
     subtitle: 'Magnetic Tape Analyzer · VU Meters Active',
     category: 'instrument',
     title: 'Reel-to-Reel Magnetic Tape Deck',
@@ -1198,11 +1710,23 @@ export function buildBureauOfficeScene(
       'Dual brass reels turn at 7.5 IPS. Warm amber VU meters twitch gently with background Secunderabad railway yard hum, awaiting forensic tape playback.',
   });
 
-  // --- PROP 10: Archivist CRT Terminal (x: 3.2, z: 2.8) ---
+  // --- PROP 10: Archivist CRT Terminal (x: 3.2, z: 2.8) with Glowing 2004 Scanline Screen ---
   const crtGroup = new THREE.Group();
   crtGroup.name = 'ArchivistCrtTerminal';
   crtGroup.position.set(3.2, 0.78, 2.8);
 
+  const crtScreenTex = registerTexture(createBureauSignageTexture('crt_terminal'));
+  const crtScreenMat = registerMaterial(
+    new THREE.MeshStandardMaterial({
+      color: '#B8B09C',
+      map: crtScreenTex,
+      emissive: '#1E5E3A',
+      emissiveMap: crtScreenTex,
+      emissiveIntensity: 0.62,
+      roughness: 0.35,
+      metalness: 0.1,
+    })
+  );
   const crtBodyParts: THREE.BufferGeometry[] = [
     // Chunky 2004 CRT monitor box + rear cathode bulge + stand
     prepareMergedPart(new THREE.BoxGeometry(0.46, 0.4, 0.36), {
@@ -1220,29 +1744,18 @@ export function buildBureauOfficeScene(
       rot: [0.08, 0, 0],
     }),
   ];
-  crtGroup.add(
-    createMergedMesh('CrtMonitorBeigeChassis', crtBodyParts, beigeChassisMat, {
-      castShadow: true,
-      receiveShadow: true,
-    })
+  const crtScreenMesh = createMergedMesh(
+    'ArchivistCrtPhosphorScreen',
+    crtBodyParts,
+    crtScreenMat,
+    { castShadow: true, receiveShadow: true }
   );
-
-  const crtTex = registerTexture(createBureauSignageTexture('crt_terminal'));
-  const crtScreenMat = registerMaterial(
-    new THREE.MeshBasicMaterial({ map: crtTex })
-  );
-  const crtScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.36, 0.28),
-    crtScreenMat
-  );
-  crtScreen.position.set(0, 0.29, -0.125);
-  crtScreen.rotation.y = Math.PI;
-  crtGroup.add(crtScreen);
+  crtGroup.add(crtScreenMesh);
   roomRoot.add(crtGroup);
 
   registerInteractable(crtGroup, {
     id: 'archivist_crt_terminal',
-    promptLabel: '[E] Inspect Archivist CRT Terminal',
+    promptLabel: '[E] Archivist CRT Terminal — Search 1997 Registry',
     subtitle: '2004 Railway Log Terminal · Roll #09 Flagged',
     category: 'instrument',
     title: 'Bureau 13 Archivist CRT Terminal',
@@ -1275,7 +1788,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(radioMesh, {
     id: 'windowsill_radio',
-    promptLabel: '[E] Tune Vintage Windowsill Radio',
+    promptLabel: '[E] Windowsill Radio — Check Secunderabad Bulletins',
     subtitle: 'All India Radio · Monsoon Static',
     category: 'instrument',
     title: 'Vintage Windowsill Radio',
@@ -1288,27 +1801,28 @@ export function buildBureauOfficeScene(
   fireDoorGroup.name = 'BackFireEscapeDoor';
   fireDoorGroup.position.set(-4.88, 0, -3.2);
 
-  const fireDoorPanel = new THREE.Mesh(
-    new THREE.BoxGeometry(0.1, 2.24, 0.98),
-    teakMat
+  const fireDoorPanel = createMergedMesh(
+    'BackFireEscapeDoorAndLatch',
+    [
+      prepareMergedPart(new THREE.BoxGeometry(0.1, 2.24, 0.98), {
+        pos: [0, 1.12, 0],
+      }),
+      prepareMergedPart(new THREE.BoxGeometry(0.05, 0.05, 0.16), {
+        pos: [0.07, 1.24, 0.34],
+      }),
+    ],
+    teakMat,
+    { castShadow: false, receiveShadow: true }
   );
-  fireDoorPanel.position.set(0, 1.12, 0);
-  fireDoorPanel.receiveShadow = true;
+  const fireDoorLatch = fireDoorPanel;
 
-  const fireDoorLatch = new THREE.Mesh(
-    new THREE.BoxGeometry(0.05, 0.05, 0.16),
-    brassMat
-  );
-  fireDoorLatch.name = 'FireEscapeSlidingBrassLatch';
-  fireDoorLatch.position.set(0.07, 1.24, 0.34);
-
-  fireDoorGroup.add(fireDoorPanel, fireDoorLatch);
+  fireDoorGroup.add(fireDoorPanel);
   roomRoot.add(fireDoorGroup);
 
   let fireEscapeLatchOpen = false;
   registerInteractable(fireDoorGroup, {
     id: 'fire_escape_door',
-    promptLabel: '[E] Check Fire-Escape Door Latch',
+    promptLabel: '[E] Fire-Escape Door — Check Brass Latch',
     subtitle: 'Back Iron Stairwell · Sliding Brass Bolt',
     category: 'door',
     title: 'Back Fire-Escape Door',
@@ -1360,7 +1874,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(trayGroup, {
     id: 'darkroom_developer_trays',
-    promptLabel: '[E] Inspect Chemical Developer Trays',
+    promptLabel: '[E] Darkroom Bath — Develop & Invert Film',
     subtitle: 'Developer · Stop Bath · Fixer',
     category: 'instrument',
     title: 'Darkroom Chemical Trays (Developer · Stop · Fixer)',
@@ -1394,7 +1908,7 @@ export function buildBureauOfficeScene(
 
   registerInteractable(enlargerMesh, {
     id: 'darkroom_enlarger',
-    promptLabel: '[E] Inspect 35mm Film Enlarger',
+    promptLabel: '[E] 35mm Film Enlarger — Develop & Analyze Negatives',
     subtitle: 'Optical Condenser Head · North Counter',
     category: 'instrument',
     title: '35mm Vertical Film Enlarger',
@@ -1403,23 +1917,9 @@ export function buildBureauOfficeScene(
   });
 
   // --- PROP 15: North Colonial Window / Deccan Tea Stall Sightline ---
-  const windowSightlineTrigger = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.8, 1.8),
-    registerMaterial(
-      new THREE.MeshBasicMaterial({
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      })
-    )
-  );
-  windowSightlineTrigger.name = 'NorthWindowTeaStallSightline';
-  windowSightlineTrigger.position.set(0, 1.9, -3.92);
-  roomRoot.add(windowSightlineTrigger);
-
-  registerInteractable(windowSightlineTrigger, {
+  registerInteractable(rainWindowMesh, {
     id: 'north_window_tea_stall',
-    promptLabel: '[E] Look Through Rain-Streaked Window',
+    promptLabel: '[E] Rain-Streaked Window — Frame Deccan Tea Stall',
     subtitle: 'Secunderabad Road · Deccan Tea Stall',
     category: 'evidence',
     title: 'Watcher Beneath Deccan Tea Stall Awning',
@@ -1431,18 +1931,20 @@ export function buildBureauOfficeScene(
   // 7. LIGHTING RIG (Strictly 1 Shadow-Casting Light: Banker's Lamp!)
   // =========================================================================
   // Reposition BureauEngine's single shadow-casting light onto the Banker's Lamp
+  // Calibrated warm tungsten (#D4A359) key lighting against cool obsidian night shadows (#09090B)
   engine.roomShadowLight.color.set(OBSIDIAN_FORENSIC_PALETTE.warmTungsten);
   engine.roomShadowLight.intensity = 26;
-  engine.roomShadowLight.distance = 16;
-  engine.roomShadowLight.angle = 1.05;
-  engine.roomShadowLight.penumbra = 0.65;
+  engine.roomShadowLight.distance = 16.5;
+  engine.roomShadowLight.angle = 1.08;
+  engine.roomShadowLight.penumbra = 0.68;
   engine.roomShadowLight.position.set(0.78, 1.56, -1.78);
   engine.roomShadowLight.target.position.set(0.35, 0.0, -1.15);
   engine.roomShadowLight.castShadow = true;
 
   // Non-shadowing atmospheric fill lights (castShadow = false strictly enforced)
-  const darkroomSafelight = new THREE.PointLight('#9B1C1C', 8.5, 7.6, 1.4);
-  darkroomSafelight.position.set(-6.35, 2.35, 0.0);
+  // Positioned near the 1.4m doorway threshold so crimson (#9B1C1C) spills onto the office floorboards
+  const darkroomSafelight = new THREE.PointLight('#9B1C1C', 9.2, 8.2, 1.35);
+  darkroomSafelight.position.set(-5.85, 2.28, 0.08);
   darkroomSafelight.castShadow = false;
 
   const exteriorSodiumLamp = new THREE.PointLight('#D4A359', 16.0, 19.0, 1.35);
@@ -1453,7 +1955,7 @@ export function buildBureauOfficeScene(
   teaStallMatchLight.position.set(-1.12, 1.46, -13.32);
   teaStallMatchLight.castShadow = false;
 
-  const officeCorkboardFill = new THREE.PointLight('#D4A359', 2.8, 9.5, 1.7);
+  const officeCorkboardFill = new THREE.PointLight('#D4A359', 3.1, 9.8, 1.65);
   officeCorkboardFill.position.set(0.0, 2.65, 2.15);
   officeCorkboardFill.castShadow = false;
 
@@ -1465,11 +1967,12 @@ export function buildBureauOfficeScene(
   );
 
   // =========================================================================
-  // 8. PARTICLE EMITTER ANCHORS (Ashtray + Tea Stall Match, Vent, Monsoon Road)
+  // 8. PARTICLE EMITTER ANCHORS (Ashtray + Tea Stall Match, Tungsten Lamp Cone, Vent, Monsoon Road)
   // =========================================================================
   particles.setAnchors({
     smokeOrigin: [0.96, 0.86, -1.36], // Brass desk ashtray
     secondarySmokeOrigin: [-1.12, 1.5, -13.38], // Deccan Tea Stall match flame wisp
+    lampConeOrigin: [0.78, 1.08, -1.68], // Warm tungsten Banker's Lamp cone over main desk
     ventOrigin: [0.0, 3.32, 3.2], // Ceiling vent directly above Corkboard
     rainZoneCenter: [0.0, 2.4, -8.4], // Monsoon rain falling outside North Window
     rippleZoneCenter: [0.0, 0.015, -9.2], // Puddle ripples on wet Secunderabad road
@@ -1477,7 +1980,7 @@ export function buildBureauOfficeScene(
   });
 
   // =========================================================================
-  // 9. PHASE 2 ARTICULATED STYLIZED DETECTIVE RIG FOR 3P VIEW (`V` Key)
+  // 9. PHASE 2 ARTICULATED STYLIZED DETECTIVE RIG & LIVING ROOM 13 NPC
   // =========================================================================
   const initialWardrobe =
     callbacks?.wardrobeConfig ?? loadDetectiveWardrobeFromStorage();
@@ -1487,6 +1990,17 @@ export function buildBureauOfficeScene(
   playerAvatarMesh.visible = false;
   playerAvatarMesh.userData.usesArticulatedAnimator = true;
   roomRoot.add(playerAvatarMesh);
+
+  // Living Room 13 Partner NPC: Senior Inspector Vikram Desai
+  // Cycles naturally across 4 HQ investigation stations, turns to make eye contact
+  // when a player approaches within 2.4m, and reacts when photographed or alerted.
+  const detectiveNpc = new DetectiveNpcController(interaction, {
+    onDialogue: callbacks?.onNpcDialogue,
+    onInspectConsultation: (title, detail) => {
+      callbacks?.onInspectItem?.(title, detail);
+    },
+  });
+  roomRoot.add(detectiveNpc.root);
 
   engine.scene.add(roomRoot);
 
@@ -1508,9 +2022,16 @@ export function buildBureauOfficeScene(
   const sirenBlueColor = new THREE.Color('#2563EB');
   const sodiumColor = new THREE.Color('#D4A359');
 
-  const update = (dtSec: number, reducedMotion = false): void => {
+  const update = (
+    dtSec: number,
+    reducedMotion = false,
+    playerPosition: readonly [number, number, number] = BUREAU_HQ_SPAWN_POINT
+  ): void => {
     const stepDt = Math.max(0, Math.min(0.1, dtSec));
     elapsedSec += stepDt;
+
+    // Update Living Room 13 Detective NPC routine, proximity gaze, and expressions
+    detectiveNpc.update(stepDt, playerPosition, reducedMotion);
 
     // Update animated custom shaders (Raindrop Window + Darkroom Developer Trays)
     const shaderTime = reducedMotion ? elapsedSec * 0.25 : elapsedSec;
@@ -1530,17 +2051,41 @@ export function buildBureauOfficeScene(
       }
     }
 
+    // Subtle ceiling-fan 3-blade light/shadow sweep modulation & paper draft flutter
+    if (!breakerTripped) {
+      const bladeSweep = reducedMotion ? 0 : Math.sin(fanAngleRad * 3.0) * 1.15;
+      engine.roomShadowLight.intensity = 26 + bladeSweep;
+      officeCorkboardFill.intensity = 3.1 + bladeSweep * 0.14;
+    }
+    if (!reducedMotion) {
+      // Gentle fan-draft paper flutter on desk dossiers & subtle CRT phosphor hum
+      deskDossiersMesh.rotation.z = Math.sin(elapsedSec * 2.4) * 0.006;
+      crtScreenMat.emissiveIntensity = 0.60 + Math.sin(elapsedSec * 22.0) * 0.04;
+      darkroomSafelight.intensity =
+        (breakerTripped ? 11.5 : 9.2) + Math.sin(elapsedSec * 3.1) * 0.35;
+    }
+
     // Spinning Reel-to-Reel Audio Deck magnetic reels
     const reelSpeed = breakerTripped ? 0 : reducedMotion ? 0.35 : 1.8;
     leftTapeReel.rotation.y -= stepDt * reelSpeed;
     rightTapeReel.rotation.y -= stepDt * reelSpeed * 0.92;
 
-    // Flickering orange match flame beneath Deccan Tea Stall awning
-    const flamePulse = reducedMotion
-      ? 1.0
-      : 0.82 +
-        Math.sin(elapsedSec * 14.3) * 0.14 +
-        Math.sin(elapsedSec * 27.1) * 0.08;
+    // Flickering orange match flame beneath Deccan Tea Stall awning (+ brief recoil when photographed!)
+    if (watcherShutterReactTimer > 0) {
+      watcherShutterReactTimer = Math.max(0, watcherShutterReactTimer - stepDt);
+    }
+    const recoilDip =
+      watcherShutterReactTimer > 1.2
+        ? 0.25
+        : watcherShutterReactTimer > 0
+          ? 1.28
+          : 1.0;
+    const flamePulse =
+      (reducedMotion
+        ? 1.0
+        : 0.82 +
+          Math.sin(elapsedSec * 14.3) * 0.14 +
+          Math.sin(elapsedSec * 27.1) * 0.08) * recoilDip;
     matchFlameMesh.scale.setScalar(flamePulse);
     teaStallMatchLight.intensity =
       endingAtmosphereMode === 'police_sunrise' ? 0.4 : 2.1 * flamePulse;
@@ -1577,6 +2122,9 @@ export function buildBureauOfficeScene(
   };
 
   const setLine2Ringing = (ringing: boolean): void => {
+    if (ringing && !line2Ringing) {
+      detectiveNpc.notifyStoryEvent('line2_ringing');
+    }
     line2Ringing = ringing;
   };
 
@@ -1584,6 +2132,7 @@ export function buildBureauOfficeScene(
     if (tripped && !breakerTripped) {
       // Brief ELECTRIC_SPARK burst near the northeast wall breaker/ceiling fixture
       particles.triggerElectricSparkBurst([4.2, 2.55, -2.4]);
+      detectiveNpc.notifyStoryEvent('breaker_tripped');
     }
     breakerTripped = tripped;
     if (tripped) {
@@ -1594,9 +2143,9 @@ export function buildBureauOfficeScene(
       darkroomSafelight.intensity = 11.5;
     } else {
       engine.roomShadowLight.intensity = 26;
-      officeCorkboardFill.intensity = 2.8;
+      officeCorkboardFill.intensity = 3.1;
       engine.ambientFillLight.intensity = 0.55;
-      darkroomSafelight.intensity = 8.5;
+      darkroomSafelight.intensity = 9.2;
     }
   };
 
@@ -1634,6 +2183,9 @@ export function buildBureauOfficeScene(
   };
 
   const flipCardboardBoxForAct3 = (flipped: boolean): void => {
+    if (flipped && !boxFlippedForAct3) {
+      detectiveNpc.notifyStoryEvent('roll09_discovered');
+    }
     boxFlippedForAct3 = flipped;
     cardboardBoxMesh.rotation.z = flipped ? Math.PI : 0;
   };
@@ -1667,7 +2219,51 @@ export function buildBureauOfficeScene(
     applyReturnVisitMicroScare(callbacks.returnVisitCount);
   }
 
+  let watcherShutterReactTimer = 0;
+  let lastHandledShutterTimestamp = -1;
+  const processShutterDetail = (
+    detail?: {
+      readonly locationId?: string;
+      readonly subjectTag?: string;
+      readonly timestamp?: number;
+    },
+    shutterCam?: THREE.Camera
+  ) => {
+    if (!detail || (detail.locationId && detail.locationId !== 'bureau_hq')) {
+      return;
+    }
+    if (
+      typeof detail.timestamp === 'number' &&
+      detail.timestamp === lastHandledShutterTimestamp
+    ) {
+      return;
+    }
+    if (typeof detail.timestamp === 'number') {
+      lastHandledShutterTimestamp = detail.timestamp;
+    }
+    if (detail.subjectTag === 'street_window_watcher') {
+      watcherShutterReactTimer = 1.9;
+    }
+    detectiveNpc.handleCameraShutter(shutterCam ?? engine.camera);
+  };
+  roomRoot.userData.onBureauCameraShutter = processShutterDetail;
+  const handleCameraShutter = (ev: Event) => {
+    const detail = (ev as CustomEvent<{
+      readonly locationId?: string;
+      readonly subjectTag?: string;
+      readonly timestamp?: number;
+    }>).detail;
+    processShutterDetail(detail, engine.camera);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('bureau:camera_shutter', handleCameraShutter);
+  }
+
   const dispose = (): void => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('bureau:camera_shutter', handleCameraShutter);
+    }
+    detectiveNpc.dispose();
     detectiveAvatar.dispose();
     roomRoot.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -1688,6 +2284,7 @@ export function buildBureauOfficeScene(
     playerAvatarMesh,
     detectiveAvatar,
     detectiveAnimator,
+    detectiveNpc,
     interactableObjects,
     spawnPoint: BUREAU_HQ_SPAWN_POINT,
     darkroomCenterPoint: [-6.8, 0.9, 0.0],

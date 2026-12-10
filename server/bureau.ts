@@ -197,7 +197,18 @@ export class BureauRoomAdapter {
   private readonly players = new Map<string, BureauInternalPlayer>();
   private readonly discoveredClueIds = new Set<string>();
   private readonly pins = new Map<string, BureauSyncedPin>();
+  private readonly unpinnedPins = new Map<string, BureauSyncedPin>();
   private readonly links = new Map<string, BureauSyncedLink>();
+  private readonly boardUndoStack: {
+    readonly pins: BureauSyncedPin[];
+    readonly unpinnedPins: BureauSyncedPin[];
+    readonly links: BureauSyncedLink[];
+  }[] = [];
+  private readonly boardRedoStack: {
+    readonly pins: BureauSyncedPin[];
+    readonly unpinnedPins: BureauSyncedPin[];
+    readonly links: BureauSyncedLink[];
+  }[] = [];
   private readonly visitedLocations = new Set<BureauLocationIdProtocol>([
     'bureau_hq',
   ]);
@@ -640,6 +651,69 @@ export class BureauRoomAdapter {
     return { accepted: true };
   }
 
+  private captureBoardHistoryFrame(): {
+    readonly pins: BureauSyncedPin[];
+    readonly unpinnedPins: BureauSyncedPin[];
+    readonly links: BureauSyncedLink[];
+  } {
+    return {
+      pins: Array.from(this.pins.values()).map((p) => ({ ...p })),
+      unpinnedPins: Array.from(this.unpinnedPins.values()).map((p) => ({ ...p })),
+      links: Array.from(this.links.values()).map((l) => ({ ...l })),
+    };
+  }
+
+  private pushBoardUndoSnapshot(): void {
+    this.boardUndoStack.push(this.captureBoardHistoryFrame());
+    if (this.boardUndoStack.length > 30) {
+      this.boardUndoStack.shift();
+    }
+    this.boardRedoStack.length = 0;
+  }
+
+  private restoreBoardHistoryFrame(frame: {
+    readonly pins: BureauSyncedPin[];
+    readonly unpinnedPins: BureauSyncedPin[];
+    readonly links: BureauSyncedLink[];
+  }): void {
+    this.pins.clear();
+    for (const p of frame.pins) {
+      this.pins.set(p.id, { ...p });
+    }
+    this.unpinnedPins.clear();
+    for (const p of frame.unpinnedPins) {
+      this.unpinnedPins.set(p.id, { ...p });
+    }
+    this.links.clear();
+    for (const l of frame.links) {
+      this.links.set(l.id, { ...l });
+    }
+  }
+
+  private isServerPinStoryCritical(pinId: string): boolean {
+    return (
+      pinId === 'pin_yard4_schematic' ||
+      pinId === 'pin_keshav_dossier' ||
+      pinId === 'pin_clock_1142' ||
+      pinId === 'pin_roll_09_canister' ||
+      pinId === 'pin_darkroom_roll09_bribe' ||
+      pinId === 'pin_darkroom_track4_shadow' ||
+      pinId === 'pin_audio_bell_sync' ||
+      pinId === 'locker_07_chappal' ||
+      pinId === 'mortuary_register_1142' ||
+      pinId.includes('roll09') ||
+      pinId.includes('locker_07')
+    );
+  }
+
+  private removeLinksForPin(pinId: string): void {
+    for (const [linkId, link] of this.links.entries()) {
+      if (link.fromPinId === pinId || link.toPinId === pinId) {
+        this.links.delete(linkId);
+      }
+    }
+  }
+
   private handleCorkboardPin(
     player: BureauInternalPlayer,
     msg: Extract<BureauClientMessage, { t: 'bureau:corkboard_pin' }>
@@ -647,37 +721,177 @@ export class BureauRoomAdapter {
     if (this.isEnded()) {
       return { accepted: true };
     }
+    const action = msg.action ?? 'upsert';
+
+    if (action === 'undo') {
+      const prev = this.boardUndoStack.pop();
+      if (prev) {
+        this.boardRedoStack.push(this.captureBoardHistoryFrame());
+        this.restoreBoardHistoryFrame(prev);
+        this.broadcastState();
+      }
+      return { accepted: true };
+    }
+
+    if (action === 'redo') {
+      const next = this.boardRedoStack.pop();
+      if (next) {
+        this.boardUndoStack.push(this.captureBoardHistoryFrame());
+        this.restoreBoardHistoryFrame(next);
+        this.broadcastState();
+      }
+      return { accepted: true };
+    }
+
     const cleanId = sanitizeText(msg.pinId, 64);
     if (!cleanId) {
       return { accepted: false, reason: 'Invalid pin ID.' };
     }
 
-    const existing = this.pins.get(cleanId);
-    if (!existing && this.pins.size >= MAX_PINS) {
+    if (action === 'unpin') {
+      const target = this.pins.get(cleanId);
+      if (!target) {
+        return { accepted: true };
+      }
+      this.pushBoardUndoSnapshot();
+      this.pins.delete(cleanId);
+      this.unpinnedPins.set(cleanId, target);
+      this.removeLinksForPin(cleanId);
+      this.broadcastState();
+      return { accepted: true };
+    }
+
+    if (action === 'restore') {
+      const target = this.unpinnedPins.get(cleanId);
+      if (!target) {
+        return { accepted: true };
+      }
+      if (!this.pins.has(cleanId) && this.pins.size >= MAX_PINS) {
+        return { accepted: false, reason: 'Corkboard pin limit reached.' };
+      }
+      this.pushBoardUndoSnapshot();
+      this.unpinnedPins.delete(cleanId);
+      this.pins.set(cleanId, target);
+      this.broadcastState();
+      return { accepted: true };
+    }
+
+    if (action === 'remove') {
+      const target = this.pins.get(cleanId);
+      if (!target && !this.unpinnedPins.has(cleanId)) {
+        return { accepted: true };
+      }
+      this.pushBoardUndoSnapshot();
+      this.pins.delete(cleanId);
+      if (target && this.isServerPinStoryCritical(cleanId)) {
+        // Keep story-critical case exhibits recoverable in the Case File Drawer so multiplayer sessions never soft-lock
+        this.unpinnedPins.set(cleanId, target);
+      } else {
+        this.unpinnedPins.delete(cleanId);
+      }
+      this.removeLinksForPin(cleanId);
+      this.broadcastState();
+      return { accepted: true };
+    }
+
+    const existing = this.pins.get(cleanId) ?? this.unpinnedPins.get(cleanId);
+    if (!this.pins.has(cleanId) && this.pins.size >= MAX_PINS) {
       return { accepted: false, reason: 'Corkboard pin limit reached.' };
     }
+
+    this.pushBoardUndoSnapshot();
+
+    const safeDataUrl =
+      typeof msg.dataUrl === 'string' &&
+      msg.dataUrl.length <= 24_000 &&
+      /^data:image\/(jpeg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(msg.dataUrl)
+        ? msg.dataUrl
+        : existing?.dataUrl;
+
+    const cleanDescription =
+      msg.description !== undefined
+        ? sanitizeText(msg.description, 320)
+        : existing?.description;
+    const cleanSubjectTag =
+      msg.subjectTag !== undefined
+        ? sanitizeText(msg.subjectTag, 64)
+        : existing?.subjectTag;
+    const cleanCapturedBy =
+      msg.capturedBy !== undefined
+        ? sanitizeText(msg.capturedBy, 48)
+        : existing?.capturedBy ?? player.displayName;
+    const cleanCapturedAt =
+      msg.capturedAtLabel !== undefined
+        ? sanitizeText(msg.capturedAtLabel, 48)
+        : existing?.capturedAtLabel;
+    const cleanZoom =
+      msg.zoomLabel !== undefined
+        ? sanitizeText(msg.zoomLabel, 24)
+        : existing?.zoomLabel;
+    const cleanLocationId = msg.locationId ?? existing?.locationId;
+    const cleanFlag = msg.flag ?? existing?.flag;
+
+    const resolvedU = msg.u !== undefined ? msg.u : existing?.u ?? 0.5;
+    const resolvedV =
+      msg.vCoord !== undefined ? msg.vCoord : existing?.vCoord ?? 0.5;
 
     const pin: BureauSyncedPin = {
       id: cleanId,
       title: sanitizeText(msg.title, 96) || existing?.title || 'Field Pin',
       subtitle:
-        sanitizeText(msg.subtitle, 96) || existing?.subtitle || 'Bureau 13',
+        msg.subtitle !== undefined
+          ? sanitizeText(msg.subtitle, 96)
+          : existing?.subtitle || 'Bureau 13',
+      ...(cleanDescription !== undefined ? { description: cleanDescription } : {}),
       category: msg.category ?? existing?.category ?? 'dossier',
-      u: Math.max(0.05, Math.min(0.95, msg.u)),
-      vCoord: Math.max(0.08, Math.min(0.92, msg.vCoord)),
+      u: Math.max(0.05, Math.min(0.95, resolvedU)),
+      vCoord: Math.max(0.08, Math.min(0.92, resolvedV)),
       ...(msg.backNote !== undefined
         ? { backNote: sanitizeText(msg.backNote, 240) }
-        : existing?.backNote
+        : existing?.backNote !== undefined
           ? { backNote: existing.backNote }
           : {}),
+      ...(safeDataUrl ? { dataUrl: safeDataUrl } : {}),
+      ...(cleanLocationId ? { locationId: cleanLocationId } : {}),
+      ...(cleanSubjectTag ? { subjectTag: cleanSubjectTag } : {}),
+      ...(cleanCapturedBy ? { capturedBy: cleanCapturedBy } : {}),
+      ...(cleanCapturedAt ? { capturedAtLabel: cleanCapturedAt } : {}),
+      ...(cleanZoom ? { zoomLabel: cleanZoom } : {}),
+      ...(cleanFlag ? { flag: cleanFlag } : {}),
       pinnedByPlayerId: existing?.pinnedByPlayerId ?? player.playerId,
     };
 
+    this.unpinnedPins.delete(cleanId);
     this.pins.set(cleanId, pin);
     this.discoveredClueIds.add(cleanId);
     this.advancePhaseIfEligible();
     this.broadcastState();
     return { accepted: true };
+  }
+
+  private findMatchingLinkKey(
+    linkId: string | undefined,
+    fromId: string,
+    toId: string
+  ): string | null {
+    const cleanExplicit = sanitizeText(linkId, 64);
+    if (cleanExplicit && this.links.has(cleanExplicit)) {
+      return cleanExplicit;
+    }
+    const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
+    const canonical = `link_${a}__${b}`;
+    if (this.links.has(canonical)) {
+      return canonical;
+    }
+    for (const [key, link] of this.links.entries()) {
+      if (
+        (link.fromPinId === fromId && link.toPinId === toId) ||
+        (link.fromPinId === toId && link.toPinId === fromId)
+      ) {
+        return key;
+      }
+    }
+    return null;
   }
 
   private handleCorkboardLink(
@@ -693,12 +907,15 @@ export class BureauRoomAdapter {
       return { accepted: false, reason: 'Red-string link requires two distinct pins.' };
     }
 
-    // Canonical deterministic link ID so duplicate calls from peers are idempotent
+    const existingKey = this.findMatchingLinkKey(msg.linkId, fromId, toId);
     const [a, b] = fromId < toId ? [fromId, toId] : [toId, fromId];
-    const canonicalId = sanitizeText(msg.linkId, 64) || `link_${a}__${b}`;
+    const canonicalId =
+      existingKey || sanitizeText(msg.linkId, 64) || `link_${a}__${b}`;
 
     if (msg.action === 'remove') {
-      if (this.links.delete(canonicalId)) {
+      if (existingKey && this.links.has(existingKey)) {
+        this.pushBoardUndoSnapshot();
+        this.links.delete(existingKey);
         this.broadcastState();
       }
       return { accepted: true };
@@ -708,6 +925,7 @@ export class BureauRoomAdapter {
       return { accepted: false, reason: 'Corkboard red-string link limit reached.' };
     }
 
+    this.pushBoardUndoSnapshot();
     this.links.set(canonicalId, {
       id: canonicalId,
       fromPinId: a,
@@ -1033,6 +1251,7 @@ export class BureauRoomAdapter {
       evidenceState: {
         discoveredClueIds: Array.from(this.discoveredClueIds),
         pins: Array.from(this.pins.values()),
+        unpinnedPins: Array.from(this.unpinnedPins.values()),
         links: Array.from(this.links.values()),
         roll09Unlocked: this.roll09Unlocked,
         rupeesBalance: this.rupeesBalance,

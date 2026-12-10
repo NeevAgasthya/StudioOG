@@ -1,25 +1,46 @@
 import * as THREE from 'three';
-import type {
-  BureauSyncedLink,
-  BureauSyncedPin,
-} from '../../../shared/protocol.ts';
+import { renderProceduralEvidencePlate } from './EvidencePlateRenderer.ts';
 
-export interface CorkboardPinCard {
+export type CorkboardPinCategory =
+  | 'photo'
+  | 'dossier'
+  | 'audio'
+  | 'registry'
+  | 'darkroom'
+  | 'note';
+
+export type CorkboardPinFlag =
+  | 'unreviewed'
+  | 'key_lead'
+  | 'contradiction'
+  | 'verified';
+
+export interface CorkboardPin {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly category: 'photo' | 'dossier' | 'audio' | 'registry' | 'darkroom';
-  u: number; // 0 (left) -> 1 (right) when facing South Wall
-  v: number; // 0 (top) -> 1 (bottom)
+  readonly category: CorkboardPinCategory;
+  readonly u: number; // 0.08..0.92 across 3.38m corkboard width
+  readonly v: number; // 0.12..0.88 down 1.76m corkboard height
   readonly dataUrl?: string;
+  readonly syncDataUrl?: string;
+  readonly description?: string;
   readonly backNote?: string;
+  readonly flag?: CorkboardPinFlag;
+  readonly removable?: boolean;
+  readonly capturedAtLabel?: string;
+  readonly locationId?: string;
+  readonly subjectTag?: string;
+  readonly capturedBy?: string;
+  readonly zoomLabel?: string;
 }
 
-export interface CorkboardRedStringLink {
+export interface CorkboardStringLink {
   readonly id: string;
   readonly fromPinId: string;
   readonly toPinId: string;
   readonly tag: string;
+  readonly verifiedStoryConnection?: boolean;
 }
 
 export type FinalReconstructionSlotId =
@@ -29,18 +50,129 @@ export type FinalReconstructionSlotId =
   | 'hidden_5th_conspirator'
   | 'killers_location';
 
-export interface FinalReconstructionOption {
-  readonly value: string;
-  readonly label: string;
-  readonly evidenceHint: string;
-}
-
-export interface FinalReconstructionSlot {
+export interface FinalReconstructionSlotSpec {
   readonly id: FinalReconstructionSlotId;
   readonly prompt: string;
-  readonly options: readonly FinalReconstructionOption[];
   readonly correctValue: string;
+  readonly options: readonly {
+    readonly value: string;
+    readonly label: string;
+    readonly evidenceHint: string;
+  }[];
 }
+
+export const FINAL_RECONSTRUCTION_SLOTS: readonly FinalReconstructionSlotSpec[] = [
+  {
+    id: 'the_killer',
+    prompt: '1. Who Is Behind the Yard 4 Cover-Up & Frame?',
+    correctValue: 'inspector_pratap',
+    options: [
+      {
+        value: 'inspector_pratap',
+        label: 'Inspector Pratap / Keshav Vengeance Conspiracy',
+        evidenceHint: 'Signed 1997 Yard 4 order · Roll #09 + Size 7 chappal mismatch',
+      },
+      {
+        value: 'tea_stall_owner',
+        label: 'Deccan Tea Stall Owner',
+        evidenceHint: 'Shuttered stall opposite Bureau 13 north window',
+      },
+      {
+        value: 'mortuary_clerk',
+        label: 'Narsing (Gandhi Hospital Night Clerk)',
+        evidenceHint: 'Guarded the cold-storage ledger at Gandhi Hospital',
+      },
+    ],
+  },
+  {
+    id: 'body_in_locker_7',
+    prompt: '2. Whose Identity Was Staged Inside Locker #07?',
+    correctValue: 'keshav_rao',
+    options: [
+      {
+        value: 'keshav_rao',
+        label: 'Tagged as Keshav Rao (Size 7 Decoy — Keshav Alive)',
+        evidenceHint: 'Locker #07 Size 7 chappal contradicts Keshav’s Size 10 boots',
+      },
+      {
+        value: 'unknown_vagrant',
+        label: 'Unrelated Street Vagrant',
+        evidenceHint: 'No railway badge or brass watch logged',
+      },
+      {
+        value: 'subba_rao',
+        label: 'Subba Rao Himself',
+        evidenceHint: 'Client who called Bureau 13 on Red Line 2',
+      },
+    ],
+  },
+  {
+    id: 'real_crash_hour',
+    prompt: '3. The Real Hour of the 1997 Yard 4 Crash',
+    correctValue: '11_42_am',
+    options: [
+      {
+        value: '11_42_am',
+        label: '11:42 AM (Broad Daylight Morning)',
+        evidenceHint: '38° West-Angled Shadow + Signal Logbook embossed impression',
+      },
+      {
+        value: '11_42_pm',
+        label: '11:42 PM (Late Night Monsoon)',
+        evidenceHint: 'Official falsified police report time',
+      },
+      {
+        value: '03_15_am',
+        label: '03:15 AM (Pre-Dawn Freight Window)',
+        evidenceHint: 'Scheduled goods train shunt window',
+      },
+    ],
+  },
+  {
+    id: 'hidden_5th_conspirator',
+    prompt: '4. The Hidden 5th Conspirator (Bleached Portrait)',
+    correctValue: 'subba_rao',
+    options: [
+      {
+        value: 'subba_rao',
+        label: 'Subba Rao (Your Own ₹500 Client)',
+        evidenceHint: 'Roll #09 inverted negative reveals Subba Rao paying Pratap',
+      },
+      {
+        value: 'yard_signalman',
+        label: 'Yard 4 Night Signalman',
+        evidenceHint: 'Operated Lever #4 at Signal Cabin 4',
+      },
+      {
+        value: 'bank_manager',
+        label: 'Secunderabad Freight Bank Manager',
+        evidenceHint: 'Processed commercial cargo insurance',
+      },
+    ],
+  },
+  {
+    id: 'killers_location',
+    prompt: '5. Where Has the Caller Been Watching From?',
+    correctValue: 'inside_building',
+    options: [
+      {
+        value: 'inside_building',
+        label: 'Inside Your Building (Ground-Floor Intercom / Roof Vent)',
+        evidenceHint: 'Line 2 dead since ’98 + 0.18s crossing bell echo + Overhead Negative',
+      },
+      {
+        value: 'secunderabad_station',
+        label: 'Secunderabad Station Payphone (3 km Away)',
+        evidenceHint: 'Public trunk line at Platform 1',
+      },
+      {
+        value: 'deccan_tea_stall',
+        label: 'Deccan Tea Stall Across the Road',
+        evidenceHint: 'Wet concrete pillar with chalked 11:42',
+      },
+    ],
+  },
+];
 
 export interface FinalReconstructionEvaluation {
   readonly solvedCount: number;
@@ -50,290 +182,351 @@ export interface FinalReconstructionEvaluation {
   readonly verdictSummary: string;
 }
 
-export const FINAL_RECONSTRUCTION_SLOTS: readonly FinalReconstructionSlot[] = [
-  {
-    id: 'the_killer',
-    prompt: '1. The Killer',
-    correctValue: 'inspector_pratap',
-    options: [
-      {
-        value: 'inspector_pratap',
-        label: 'Inspector Pratap (Railway Police)',
-        evidenceHint: 'Roll #09 daylight bribe negative',
-      },
-      {
-        value: 'tea_stall_owner',
-        label: 'Deccan Tea Stall Proprietor',
-        evidenceHint: 'Witness across Secunderabad Road',
-      },
-      {
-        value: 'mortuary_clerk',
-        label: 'Jubilee Mortuary Night Clerk',
-        evidenceHint: 'Signed intake sheet under duress',
-      },
-    ],
-  },
-  {
-    id: 'body_in_locker_7',
-    prompt: '2. Body in Locker 7',
-    correctValue: 'keshav_rao',
-    options: [
-      {
-        value: 'unknown_vagrant',
-        label: 'Unidentified Yard Trespasser',
-        evidenceHint: 'Official 1997 police report claim',
-      },
-      {
-        value: 'keshav_rao',
-        label: 'Keshav Rao (6\'1", Size 10 Boot)',
-        evidenceHint: 'Matches Archivist CRT railway ID & mortuary log',
-      },
-      {
-        value: 'subba_rao',
-        label: 'Subba Rao (Missing Informant)',
-        evidenceHint: 'Still active on Red Line 2',
-      },
-    ],
-  },
-  {
-    id: 'real_crash_hour',
-    prompt: '3. Real Crash Hour',
-    correctValue: '11_42_am',
-    options: [
-      {
-        value: '11_42_pm',
-        label: '11:42 PM (Monsoon Midnight)',
-        evidenceHint: 'Falsified Yard 4 dispatch sheet',
-      },
-      {
-        value: '11_42_am',
-        label: '11:42 AM (Broad Daylight)',
-        evidenceHint: '67° sharp west shadow on Track 4 negative',
-      },
-      {
-        value: '03_15_am',
-        label: '03:15 AM (Goods Express)',
-        evidenceHint: 'Scheduled freight window',
-      },
-    ],
-  },
-  {
-    id: 'hidden_5th_conspirator',
-    prompt: '4. Hidden 5th Conspirator',
-    correctValue: 'subba_rao',
-    options: [
-      {
-        value: 'subba_rao',
-        label: 'Subba Rao (Prev. Tenant · Room 13)',
-        evidenceHint: 'Photographed taking bribe on Roll #09',
-      },
-      {
-        value: 'yard_signalman',
-        label: 'Signal Cabin Operator #4',
-        evidenceHint: 'On leave during 1997 incident',
-      },
-      {
-        value: 'bank_manager',
-        label: 'Mint Compound Vault Clerk',
-        evidenceHint: 'No Yard 4 access clearance',
-      },
-    ],
-  },
-  {
-    id: 'killers_location',
-    prompt: '5. Killer\'s Location',
-    correctValue: 'inside_building',
-    options: [
-      {
-        value: 'secunderabad_station',
-        label: 'Secunderabad Junction Concourse',
-        evidenceHint: 'Would yield >2.4s crossing bell delay',
-      },
-      {
-        value: 'deccan_tea_stall',
-        label: 'Across Road at Deccan Tea Stall',
-        evidenceHint: 'Watcher distracted Bureau 13 with match flare',
-      },
-      {
-        value: 'inside_building',
-        label: 'Inside Bureau 13 Building (Upper Floor)',
-        evidenceHint: '0.18s acoustic bell delay + Red Line 2 intercom',
-      },
-    ],
-  },
-];
-
 export interface CorkboardSnapshot {
-  readonly boardViewActive: boolean;
-  readonly act3PanelUnlocked: boolean;
-  readonly pins: readonly CorkboardPinCard[];
-  readonly links: readonly CorkboardRedStringLink[];
+  readonly pins: readonly CorkboardPin[];
+  readonly unpinnedPins: readonly CorkboardPin[];
+  readonly links: readonly CorkboardStringLink[];
   readonly selectedPinId: string | null;
+  readonly act3PanelUnlocked: boolean;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly undoDepth: number;
+  readonly completedMilestones: readonly string[];
 }
 
-// South Wall Corkboard world bounds (matches GiantForensicCorkboard in BureauOfficeScene.ts)
-const BOARD_CENTER_Y = 1.75;
-const BOARD_Z = 3.888;
-const BOARD_USABLE_W = 2.96;
-const BOARD_USABLE_H = 1.46;
-const MAX_PINS = 24;
-const MAX_LINKS = 32;
+interface BoardHistoryFrame {
+  readonly pins: CorkboardPin[];
+  readonly unpinnedPins: CorkboardPin[];
+  readonly links: CorkboardStringLink[];
+}
 
-const INITIAL_PINS: readonly CorkboardPinCard[] = [
+export const BUREAU_CORKBOARD_STORAGE_KEY = 'bureau13_corkboard_workspace_v1';
+
+const BOARD_WIDTH_M = 3.36;
+const BOARD_HEIGHT_M = 1.74;
+const BOARD_CENTER_Y = 1.75;
+const BOARD_FACE_Z = 3.875;
+const MAX_PINS = 40;
+const MAX_LINKS = 48;
+const MAX_HISTORY = 30; // Strictly >= 20 steps for full Undo/Redo command history
+
+/**
+ * Determines whether a board card represents story-critical Case 01 evidence
+ * (requiring a confirmation dialog and archiving to the Case File Drawer on removal).
+ */
+export function isStoryCriticalPin(pin: CorkboardPin): boolean {
+  if (pin.removable === false) return true;
+  if (pin.category === 'note') return false;
+  if (
+    pin.category === 'dossier' ||
+    pin.category === 'registry' ||
+    pin.category === 'audio' ||
+    pin.category === 'darkroom'
+  ) {
+    return true;
+  }
+  if (
+    pin.id.startsWith('pin_') ||
+    pin.id.startsWith('site') ||
+    pin.subjectTag === 'deccan_tea_stall'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluates whether linking two pins forms a verified Case 01 forensic deduction.
+ */
+export function evaluateStoryConnection(
+  pinA: CorkboardPin,
+  pinB: CorkboardPin
+): {
+  readonly verified: boolean;
+  readonly verifiedStoryConnection: boolean;
+  readonly suggestedTag?: string;
+  readonly milestoneId?: string;
+  readonly milestoneTitle?: string;
+} {
+  const blobA = `${pinA.id} ${pinA.title} ${pinA.subtitle} ${pinA.backNote ?? ''}`.toLowerCase();
+  const blobB = `${pinB.id} ${pinB.title} ${pinB.subtitle} ${pinB.backNote ?? ''}`.toLowerCase();
+  const hasEither = (kwA: readonly string[], kwB: readonly string[]) =>
+    (kwA.some((k) => blobA.includes(k)) && kwB.some((k) => blobB.includes(k))) ||
+    (kwA.some((k) => blobB.includes(k)) && kwB.some((k) => blobA.includes(k)));
+
+  if (
+    hasEither(
+      ['yard4', 'yard 4', 'track 4', 'track4', 'shadow', 'schematic', 'logbook'],
+      ['11:42', '1142', 'clock', 'watch', 'azimuth', '67°']
+    )
+  ) {
+    return {
+      verified: true,
+      verifiedStoryConnection: true,
+      suggestedTag: '11:42 AM Daylight Match',
+      milestoneId: 'milestone_1142_daylight',
+      milestoneTitle: '11:42 AM Daylight Derailment Timeline Confirmed',
+    };
+  }
+
+  if (
+    hasEither(
+      ['roll_09', 'roll #09', 'roll09', 'motto', 'white turns black', 'invert', 'bribe'],
+      ['subba', 'pratap', 'brief', 'intake', 'dossier', 'yard 4', 'yard4', 'canister', 'motto', 'white turns black']
+    )
+  ) {
+    return {
+      verified: true,
+      verifiedStoryConnection: true,
+      suggestedTag: 'Roll #09 Daylight Bribe Proof',
+      milestoneId: 'milestone_roll09_payoff',
+      milestoneTitle: 'Roll #09 Daylight Bribe Conspiracy Linked',
+    };
+  }
+
+  if (
+    hasEither(
+      ['locker', 'chappal', 'size 7', 'mortuary', 'narsing'],
+      ['keshav', 'size 10', 'quarters', '14b', 'boots', 'employee']
+    )
+  ) {
+    return {
+      verified: true,
+      verifiedStoryConnection: true,
+      suggestedTag: 'Size 7 vs Size 10 Decoy Proof',
+      milestoneId: 'milestone_locker07_decoy',
+      milestoneTitle: 'Locker #07 Decoy Identity Contradiction Proven',
+    };
+  }
+
+  if (
+    hasEither(
+      ['0.18', 'bell', 'echo', 'delay', 'tape', 'audio', 'line 2'],
+      ['tea stall', 'deccan', 'intercom', 'room 13', 'clock', 'window', 'vent']
+    )
+  ) {
+    return {
+      verified: true,
+      verifiedStoryConnection: true,
+      suggestedTag: '0.18s In-Building Caller Proof',
+      milestoneId: 'milestone_inside_caller',
+      milestoneTitle: '0.18s Crossing Bell In-Building Caller Proven',
+    };
+  }
+
+  return { verified: false, verifiedStoryConnection: false };
+}
+
+const INITIAL_PINS: readonly CorkboardPin[] = [
   {
-    id: 'pin_agency_header',
-    title: 'Bureau 13 · Case 01',
-    subtitle: 'Lost Property · ₹500 Advance',
+    id: 'pin_yard4_schematic',
+    title: 'Yard 4 Schematic',
+    subtitle: 'Track 4 · Oct 14, 1997',
     category: 'dossier',
-    u: 0.16,
-    v: 0.2,
-    backNote: 'Opened by Subba Rao on Red Line 2.',
+    u: 0.22,
+    v: 0.36,
+    backNote: 'Secunderabad Railway Yard 4 official derailment map.',
+    flag: 'key_lead',
+    removable: false,
   },
   {
     id: 'pin_clock_1142',
-    title: 'Stopped Clock · 11:42',
-    subtitle: 'Minute-0 Anomaly',
+    title: 'Frozen Clock 11:42',
+    subtitle: 'Room 13 East Wall',
     category: 'dossier',
     u: 0.5,
-    v: 0.22,
-    backNote: 'Both wall clock and tea stall chalk read 11:42.',
+    v: 0.3,
+    backNote: 'Both hands seized permanently at 11:42 behind cracked glass.',
+    flag: 'unreviewed',
+    removable: false,
   },
   {
-    id: 'pin_yard4_map',
-    title: 'Yard 4 Schematic',
-    subtitle: 'Secunderabad Track 4',
-    category: 'registry',
-    u: 0.82,
-    v: 0.24,
-    backNote: '1997 staged derailment site.',
+    id: 'pin_darkroom_motto',
+    title: 'Darkroom Motto',
+    subtitle: 'White Turns Black',
+    category: 'darkroom',
+    u: 0.78,
+    v: 0.34,
+    backNote: 'Hint for Roll #09: invert the stark-white negative in the enlarger.',
+    flag: 'key_lead',
+    removable: false,
   },
 ];
 
+function ensurePinHasPlate(pin: CorkboardPin): CorkboardPin {
+  if (pin.dataUrl && pin.dataUrl.length > 0) {
+    return pin;
+  }
+  return {
+    ...pin,
+    dataUrl: renderProceduralEvidencePlate({
+      id: pin.id,
+      title: pin.title,
+      subtitle: pin.subtitle,
+      category: pin.category,
+      backNote: pin.backNote,
+    }),
+  };
+}
+
 /**
- * Interactive 3D Corkboard & Red-String Linker (`CorkboardSystem.ts`).
- * - Renders pinned cards on a single crisp dynamic canvas layer + instanced 3D brass pins
- *   + instanced 3D taut oxblood red strings (`#9B1C1C`) mounted flush on the South Wall
- *   corkboard (only 3 total draw calls regardless of pin/string count!).
- * - Smoothly eases the 3D camera into board view when inspecting the corkboard.
- * - Houses the Final 5-Pin Reconstruction Panel for Act III.
+ * Interactive 3D South Wall Corkboard & Red-String Linker (`CorkboardSystem.ts`).
+ * - Syncs pinned Polaroids, forensic plates, sticky notes, brass pins, and taut oxblood
+ *   red strings directly onto the physical 3D South Wall Corkboard inside Room 13.
+ * - Supports full detective workspace operations: drag-move, add custom sticky notes,
+ *   edit field notes/titles/flags, delete removable pins, rename/unlink red strings,
+ *   Undo/Redo history, and localStorage solo workspace persistence.
+ * - Uses 1 dynamic `CanvasTexture` + 1 brass pin `InstancedMesh` + 1 red string
+ *   `InstancedMesh` (only 3 draw calls total!).
  */
 export class BureauCorkboardSystem {
   public readonly root: THREE.Group;
 
-  private readonly cardLayerPlane: THREE.Mesh;
-  private readonly cardLayerCanvas: HTMLCanvasElement | null;
-  private readonly cardLayerTexture: THREE.Texture;
-  private readonly brassPinsInstanced: THREE.InstancedMesh;
-  private readonly redStringsInstanced: THREE.InstancedMesh;
-  private readonly ownedResources: Array<{ dispose: () => void }> = [];
-
-  private pins: CorkboardPinCard[] = INITIAL_PINS.map((p) => ({ ...p }));
-  private links: CorkboardRedStringLink[] = [
-    {
-      id: 'link_init_1',
-      fromPinId: 'pin_clock_1142',
-      toPinId: 'pin_yard4_map',
-      tag: '11:42 timestamp match',
-    },
-  ];
+  private pins: CorkboardPin[];
+  private unpinnedPins: CorkboardPin[] = [];
+  private links: CorkboardStringLink[];
   private selectedPinId: string | null = null;
-  private boardViewActive = false;
   private act3PanelUnlocked = false;
+  private noteCounter = 1;
+  private readonly completedMilestones = new Set<string>();
 
-  // Camera easing scratch vectors (zero per-frame heap allocations)
-  private readonly targetCamPos = new THREE.Vector3(0, BOARD_CENTER_Y, 1.52);
-  private readonly targetLookAt = new THREE.Vector3(0, BOARD_CENTER_Y, 3.9);
-  private readonly savedCamPos = new THREE.Vector3(0, 1.62, 1.35);
-  private readonly savedCamQuat = new THREE.Quaternion();
-  private readonly dummyMatrix = new THREE.Matrix4();
-  private readonly dummyQuat = new THREE.Quaternion();
-  private readonly dummyPos = new THREE.Vector3();
-  private readonly dummyScale = new THREE.Vector3();
-  private readonly pA = new THREE.Vector3();
-  private readonly pB = new THREE.Vector3();
-  private readonly segDir = new THREE.Vector3();
-  private readonly upAxis = new THREE.Vector3(0, 1, 0);
+  private readonly undoStack: BoardHistoryFrame[] = [];
+  private readonly redoStack: BoardHistoryFrame[] = [];
+  private pendingMoveSnapshot: BoardHistoryFrame | null = null;
+  private pendingMoveChanged = false;
+
+  private readonly cardLayerCanvas: HTMLCanvasElement | null;
+  private readonly cardLayerTexture: THREE.CanvasTexture | THREE.DataTexture;
+  private readonly cardLayerMesh: THREE.Mesh;
+  private readonly pinInstancedMesh: THREE.InstancedMesh;
+  private readonly stringInstancedMesh: THREE.InstancedMesh;
+  private readonly imageCache = new Map<string, HTMLImageElement>();
+
+  private readonly tempMatrix = new THREE.Matrix4();
+  private readonly tempPos = new THREE.Vector3();
+  private readonly tempQuat = new THREE.Quaternion();
+  private readonly tempScale = new THREE.Vector3();
+  private readonly tempVecA = new THREE.Vector3();
+  private readonly tempVecB = new THREE.Vector3();
+  private readonly tempDir = new THREE.Vector3();
+  private readonly upVec = new THREE.Vector3(0, 1, 0);
 
   constructor() {
     this.root = new THREE.Group();
-    this.root.name = 'BureauCorkboardDynamicLayer';
+    this.root.name = 'BureauInteractive3DCorkboard';
 
-    // 1) Dynamic composite card layer rendered onto a single plane (1 draw call)
+    this.pins = INITIAL_PINS.map((p) => ensurePinHasPlate({ ...p }));
+    this.links = [
+      {
+        id: 'link_init_1',
+        fromPinId: 'pin_yard4_schematic',
+        toPinId: 'pin_clock_1142',
+        tag: '11:42 Timestamp Match',
+        verifiedStoryConnection: true,
+      },
+    ];
+    this.completedMilestones.add('11:42 Yard 4 Timeline Anchored');
+
+    // 1. Dynamic CanvasTexture overlay showing pinned photographs & evidence cards on the 3D South Wall
     if (typeof document !== 'undefined') {
-      this.cardLayerCanvas = document.createElement('canvas');
-      this.cardLayerCanvas.width = 1024;
-      this.cardLayerCanvas.height = 512;
-      const tex = new THREE.CanvasTexture(this.cardLayerCanvas);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 512;
+      this.cardLayerCanvas = canvas;
+      const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       this.cardLayerTexture = tex;
     } else {
       this.cardLayerCanvas = null;
-      const data = new Uint8Array(4 * 4 * 4);
-      const tex = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
+      const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat);
       tex.needsUpdate = true;
       this.cardLayerTexture = tex;
     }
-    this.ownedResources.push(this.cardLayerTexture);
 
-    const layerGeo = new THREE.PlaneGeometry(BOARD_USABLE_W, BOARD_USABLE_H);
-    const layerMat = new THREE.MeshBasicMaterial({
+    const cardMat = new THREE.MeshStandardMaterial({
       map: this.cardLayerTexture,
       transparent: true,
+      roughness: 0.78,
+      metalness: 0.04,
       depthWrite: false,
     });
-    this.ownedResources.push(layerGeo, layerMat);
+    this.cardLayerMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOARD_WIDTH_M, BOARD_HEIGHT_M),
+      cardMat
+    );
+    this.cardLayerMesh.name = 'CorkboardDynamicCardsOverlay';
+    this.cardLayerMesh.position.set(0, BOARD_CENTER_Y, BOARD_FACE_Z + 0.008);
+    this.cardLayerMesh.rotation.y = Math.PI;
+    this.root.add(this.cardLayerMesh);
 
-    this.cardLayerPlane = new THREE.Mesh(layerGeo, layerMat);
-    this.cardLayerPlane.name = 'CorkboardPinnedCardsLayer';
-    this.cardLayerPlane.position.set(0, BOARD_CENTER_Y, BOARD_Z);
-    this.cardLayerPlane.rotation.y = Math.PI;
-    this.root.add(this.cardLayerPlane);
-
-    // 2) Instanced 3D Brass Push-Pins (1 draw call)
-    const pinGeo = new THREE.CylinderGeometry(0.014, 0.01, 0.026, 8);
+    // 2. Single InstancedMesh for all 3D brass thumbtacks
+    const pinGeo = new THREE.CylinderGeometry(0.018, 0.014, 0.022, 8);
     pinGeo.rotateX(Math.PI * 0.5);
     const pinMat = new THREE.MeshStandardMaterial({
       color: '#D4A359',
       roughness: 0.3,
-      metalness: 0.85,
+      metalness: 0.82,
     });
-    this.ownedResources.push(pinGeo, pinMat);
-    this.brassPinsInstanced = new THREE.InstancedMesh(pinGeo, pinMat, MAX_PINS);
-    this.brassPinsInstanced.name = 'CorkboardBrassPinsInstanced';
-    this.brassPinsInstanced.castShadow = false;
-    this.brassPinsInstanced.receiveShadow = false;
-    this.root.add(this.brassPinsInstanced);
+    this.pinInstancedMesh = new THREE.InstancedMesh(pinGeo, pinMat, MAX_PINS);
+    this.pinInstancedMesh.name = 'CorkboardBrassPinsInstanced';
+    this.pinInstancedMesh.frustumCulled = false;
+    this.root.add(this.pinInstancedMesh);
 
-    // 3) Instanced 3D Taut Oxblood Red Strings (#9B1C1C) (1 draw call)
-    const strGeo = new THREE.CylinderGeometry(0.0042, 0.0042, 1.0, 6);
-    const strMat = new THREE.MeshStandardMaterial({
+    // 3. Single InstancedMesh for all taut 3D oxblood red strings
+    const stringGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 1.0, 5);
+    const stringMat = new THREE.MeshStandardMaterial({
       color: '#9B1C1C',
-      roughness: 0.72,
-      metalness: 0.05,
+      emissive: '#3D0A0A',
+      roughness: 0.65,
+      metalness: 0.06,
     });
-    this.ownedResources.push(strGeo, strMat);
-    this.redStringsInstanced = new THREE.InstancedMesh(
-      strGeo,
-      strMat,
+    this.stringInstancedMesh = new THREE.InstancedMesh(
+      stringGeo,
+      stringMat,
       MAX_LINKS
     );
-    this.redStringsInstanced.name = 'CorkboardRedStringsInstanced';
-    this.redStringsInstanced.castShadow = false;
-    this.redStringsInstanced.receiveShadow = false;
-    this.root.add(this.redStringsInstanced);
+    this.stringInstancedMesh.name = 'CorkboardOxbloodStringsInstanced';
+    this.stringInstancedMesh.frustumCulled = false;
+    this.root.add(this.stringInstancedMesh);
 
     this.syncVisuals();
   }
 
-  public isBoardViewActive(): boolean {
-    return this.boardViewActive;
+  private captureHistoryFrame(): BoardHistoryFrame {
+    return {
+      pins: this.pins.map((p) => ({ ...p })),
+      unpinnedPins: this.unpinnedPins.map((p) => ({ ...p })),
+      links: this.links.map((l) => ({ ...l })),
+    };
   }
 
-  public enterBoardView(camera?: THREE.Camera): void {
-    if (camera && !this.boardViewActive) {
-      this.savedCamPos.copy(camera.position);
-      this.savedCamQuat.copy(camera.quaternion);
+  private pushUndoSnapshot(frame?: BoardHistoryFrame): void {
+    this.undoStack.push(frame ?? this.captureHistoryFrame());
+    if (this.undoStack.length > MAX_HISTORY) {
+      this.undoStack.shift();
     }
+    this.redoStack.length = 0;
+  }
+
+  public getSnapshot(): CorkboardSnapshot {
+    return {
+      pins: this.pins.map((p) => ({ ...p })),
+      unpinnedPins: this.unpinnedPins.map((p) => ({ ...p })),
+      links: this.links.map((l) => ({ ...l })),
+      selectedPinId: this.selectedPinId,
+      act3PanelUnlocked: this.act3PanelUnlocked,
+      canUndo: this.undoStack.length > 0,
+      canRedo: this.redoStack.length > 0,
+      undoDepth: this.undoStack.length,
+      completedMilestones: Array.from(this.completedMilestones),
+    };
+  }
+
+  private boardViewActive = false;
+  private readonly boardCamTargetPos = new THREE.Vector3(0, 1.72, 1.68);
+  private readonly boardCamLookAt = new THREE.Vector3(0, 1.72, 3.88);
+
+  public enterBoardView(_camera?: THREE.PerspectiveCamera): void {
     this.boardViewActive = true;
   }
 
@@ -342,67 +535,444 @@ export class BureauCorkboardSystem {
     this.selectedPinId = null;
   }
 
+  public updateCameraFocus(
+    dtSec: number,
+    camera: THREE.PerspectiveCamera
+  ): void {
+    if (!this.boardViewActive) return;
+    const t = 1 - Math.exp(-Math.max(0.001, dtSec) * 9);
+    camera.position.lerp(this.boardCamTargetPos, t);
+    camera.lookAt(this.boardCamLookAt);
+  }
+
   public unlockAct3ReconstructionPanel(): void {
     this.act3PanelUnlocked = true;
   }
 
-  public isAct3PanelUnlocked(): boolean {
-    return this.act3PanelUnlocked || this.pins.length >= 5;
+  /**
+   * Reconciles authoritative multiplayer server pins & red-string links onto the local 3D corkboard
+   * while preserving local captured photo `dataUrl` images & generated evidence plates.
+   */
+  public applyServerEvidenceSync(
+    serverPins: readonly {
+      readonly id: string;
+      readonly title: string;
+      readonly subtitle: string;
+      readonly category: CorkboardPinCategory;
+      readonly u: number;
+      readonly v?: number;
+      readonly vCoord?: number;
+      readonly description?: string;
+      readonly backNote?: string;
+      readonly dataUrl?: string;
+      readonly locationId?: string;
+      readonly subjectTag?: string;
+      readonly capturedBy?: string;
+      readonly capturedAtLabel?: string;
+      readonly zoomLabel?: string;
+      readonly flag?: CorkboardPinFlag;
+    }[],
+    serverLinks: readonly {
+      readonly id: string;
+      readonly fromPinId: string;
+      readonly toPinId: string;
+      readonly tag: string;
+    }[],
+    boardSolved?: boolean,
+    serverUnpinnedPins?: readonly {
+      readonly id: string;
+      readonly title: string;
+      readonly subtitle: string;
+      readonly category: CorkboardPinCategory;
+      readonly u: number;
+      readonly v?: number;
+      readonly vCoord?: number;
+      readonly description?: string;
+      readonly backNote?: string;
+      readonly dataUrl?: string;
+      readonly locationId?: string;
+      readonly subjectTag?: string;
+      readonly capturedBy?: string;
+      readonly capturedAtLabel?: string;
+      readonly zoomLabel?: string;
+      readonly flag?: CorkboardPinFlag;
+    }[]
+  ): void {
+    const existingById = new Map<string, CorkboardPin>();
+    for (const p of this.pins) {
+      existingById.set(p.id, p);
+    }
+    for (const p of this.unpinnedPins) {
+      if (!existingById.has(p.id)) {
+        existingById.set(p.id, p);
+      }
+    }
+
+    const hydrateServerPin = (sp: {
+      readonly id: string;
+      readonly title: string;
+      readonly subtitle: string;
+      readonly category: CorkboardPinCategory;
+      readonly u: number;
+      readonly v?: number;
+      readonly vCoord?: number;
+      readonly description?: string;
+      readonly backNote?: string;
+      readonly dataUrl?: string;
+      readonly locationId?: string;
+      readonly subjectTag?: string;
+      readonly capturedBy?: string;
+      readonly capturedAtLabel?: string;
+      readonly zoomLabel?: string;
+      readonly flag?: CorkboardPinFlag;
+    }): CorkboardPin => {
+      const existing = existingById.get(sp.id);
+      const rawV = sp.vCoord ?? sp.v ?? 0.5;
+      const resolvedDataUrl =
+        existing?.dataUrl && existing.id.startsWith('photo_')
+          ? existing.dataUrl
+          : sp.dataUrl ?? existing?.dataUrl;
+      return ensurePinHasPlate({
+        id: sp.id,
+        title: sp.title,
+        subtitle: sp.subtitle,
+        category: sp.category,
+        u: Math.max(0.08, Math.min(0.92, sp.u)),
+        v: Math.max(0.12, Math.min(0.88, rawV)),
+        description: sp.description ?? existing?.description,
+        backNote: sp.backNote ?? existing?.backNote,
+        dataUrl: resolvedDataUrl,
+        syncDataUrl: sp.dataUrl ?? existing?.syncDataUrl,
+        flag: sp.flag ?? existing?.flag ?? 'unreviewed',
+        removable:
+          existing?.removable ??
+          (sp.category === 'note' || sp.id.startsWith('photo_')),
+        capturedAtLabel: sp.capturedAtLabel ?? existing?.capturedAtLabel,
+        locationId: sp.locationId ?? existing?.locationId,
+        subjectTag: sp.subjectTag ?? existing?.subjectTag,
+        capturedBy: sp.capturedBy ?? existing?.capturedBy,
+        zoomLabel: sp.zoomLabel ?? existing?.zoomLabel,
+      });
+    };
+
+    this.pins = serverPins.slice(0, MAX_PINS).map(hydrateServerPin);
+
+    if (serverUnpinnedPins) {
+      const activeIds = new Set(this.pins.map((p) => p.id));
+      this.unpinnedPins = serverUnpinnedPins
+        .filter((sp) => !activeIds.has(sp.id))
+        .slice(0, MAX_PINS)
+        .map(hydrateServerPin);
+    } else {
+      const activeIds = new Set(this.pins.map((p) => p.id));
+      this.unpinnedPins = this.unpinnedPins.filter((p) => !activeIds.has(p.id));
+    }
+
+    const pinById = new Map<string, CorkboardPin>();
+    for (const p of this.pins) {
+      pinById.set(p.id, p);
+    }
+
+    this.links = serverLinks.slice(0, MAX_LINKS).map((sl) => {
+      const pA = pinById.get(sl.fromPinId);
+      const pB = pinById.get(sl.toPinId);
+      const evaluation = pA && pB ? evaluateStoryConnection(pA, pB) : null;
+      if (evaluation?.milestoneTitle) {
+        this.completedMilestones.add(evaluation.milestoneTitle);
+      }
+      return {
+        id: sl.id,
+        fromPinId: sl.fromPinId,
+        toPinId: sl.toPinId,
+        tag: sl.tag,
+        verifiedStoryConnection: Boolean(evaluation?.verifiedStoryConnection),
+      };
+    });
+
+    if (boardSolved) {
+      this.act3PanelUnlocked = true;
+    }
+
+    if (
+      this.selectedPinId &&
+      !this.pins.some((p) => p.id === this.selectedPinId)
+    ) {
+      this.selectedPinId = null;
+    }
+
+    this.syncVisuals();
   }
 
   public pinEvidence(input: {
     readonly id: string;
     readonly title: string;
     readonly subtitle: string;
-    readonly category: CorkboardPinCard['category'];
+    readonly category: CorkboardPinCategory;
     readonly dataUrl?: string;
+    readonly syncDataUrl?: string;
+    readonly description?: string;
     readonly backNote?: string;
+    readonly flag?: CorkboardPinFlag;
+    readonly removable?: boolean;
+    readonly capturedAtLabel?: string;
+    readonly locationId?: string;
+    readonly subjectTag?: string;
+    readonly capturedBy?: string;
+    readonly zoomLabel?: string;
     readonly u?: number;
     readonly v?: number;
-  }): CorkboardPinCard {
-    const existing = this.pins.find((p) => p.id === input.id);
-    if (existing) {
-      return existing;
+  }): CorkboardPin {
+    const existingIdx = this.pins.findIndex((p) => p.id === input.id);
+    if (existingIdx >= 0) {
+      this.pushUndoSnapshot();
+      const prev = this.pins[existingIdx]!;
+      const updated = ensurePinHasPlate({
+        ...prev,
+        title: input.title,
+        subtitle: input.subtitle,
+        category: input.category,
+        dataUrl: input.dataUrl ?? prev.dataUrl,
+        syncDataUrl: input.syncDataUrl ?? prev.syncDataUrl,
+        description: input.description ?? prev.description,
+        backNote: input.backNote ?? prev.backNote,
+        flag: input.flag ?? prev.flag ?? 'unreviewed',
+        capturedAtLabel: input.capturedAtLabel ?? prev.capturedAtLabel,
+        locationId: input.locationId ?? prev.locationId,
+        subjectTag: input.subjectTag ?? prev.subjectTag,
+        capturedBy: input.capturedBy ?? prev.capturedBy,
+        zoomLabel: input.zoomLabel ?? prev.zoomLabel,
+      });
+      this.pins[existingIdx] = updated;
+      this.unpinnedPins = this.unpinnedPins.filter((p) => p.id !== input.id);
+      this.syncVisuals();
+      return updated;
     }
 
+    this.pushUndoSnapshot();
+    this.unpinnedPins = this.unpinnedPins.filter((p) => p.id !== input.id);
+
+    // Auto-place cleanly into open grid slots without overlapping existing pins
     const idx = this.pins.length;
     const col = idx % 4;
-    const row = Math.floor(idx / 4);
-    const defaultU = Math.min(0.88, Math.max(0.12, 0.16 + col * 0.23));
-    const defaultV = Math.min(0.84, Math.max(0.18, 0.22 + row * 0.32));
+    const row = Math.floor(idx / 4) % 3;
+    const defaultU = 0.16 + col * 0.225;
+    const defaultV = 0.28 + row * 0.25;
 
-    const card: CorkboardPinCard = {
+    const pin = ensurePinHasPlate({
       id: input.id,
       title: input.title,
       subtitle: input.subtitle,
       category: input.category,
-      u: input.u ?? defaultU,
-      v: input.v ?? defaultV,
+      u: Math.max(0.08, Math.min(0.92, input.u ?? defaultU)),
+      v: Math.max(0.12, Math.min(0.88, input.v ?? defaultV)),
       dataUrl: input.dataUrl,
+      syncDataUrl: input.syncDataUrl,
+      description: input.description,
       backNote: input.backNote,
-    };
+      flag: input.flag ?? 'unreviewed',
+      removable:
+        input.removable ??
+        (input.category === 'note' ||
+          input.id.startsWith('photo_') ||
+          input.id.startsWith('darkroom_print_')),
+      capturedAtLabel: input.capturedAtLabel,
+      locationId: input.locationId,
+      subjectTag: input.subjectTag,
+      capturedBy: input.capturedBy,
+      zoomLabel: input.zoomLabel,
+    });
 
     if (this.pins.length < MAX_PINS) {
-      this.pins.push(card);
-      this.syncVisuals();
+      this.pins.push(pin);
+    } else {
+      this.pins[this.pins.length - 1] = pin;
     }
-    return card;
+    this.syncVisuals();
+    return pin;
   }
 
-  public movePin(pinId: string, u: number, v: number): boolean {
-    const pin = this.pins.find((p) => p.id === pinId);
-    if (!pin) return false;
-    pin.u = Math.max(0.08, Math.min(0.92, u));
-    pin.v = Math.max(0.12, Math.min(0.88, v));
+  public addStickyNote(input?: {
+    readonly title?: string;
+    readonly subtitle?: string;
+    readonly description?: string;
+    readonly backNote?: string;
+    readonly flag?: CorkboardPinFlag;
+    readonly u?: number;
+    readonly v?: number;
+  }): CorkboardPin {
+    const num = this.noteCounter++;
+    return this.pinEvidence({
+      id: `note_detective_${Date.now()}_${num}`,
+      title: input?.title?.trim() || `Field Note #${String(num).padStart(2, '0')}`,
+      subtitle: input?.subtitle?.trim() || 'Detective Deduction · Room 13',
+      category: 'note',
+      description: input?.description?.trim(),
+      backNote:
+        input?.backNote?.trim() ||
+        'Double-click or inspect this card to jot down alibi contradictions, timings, or leads.',
+      flag: input?.flag ?? 'key_lead',
+      removable: true,
+      u: input?.u,
+      v: input?.v,
+    });
+  }
+
+  public updatePin(
+    pinId: string,
+    patch: {
+      readonly title?: string;
+      readonly subtitle?: string;
+      readonly description?: string;
+      readonly backNote?: string;
+      readonly flag?: CorkboardPinFlag;
+    }
+  ): CorkboardPin | null {
+    const idx = this.pins.findIndex((p) => p.id === pinId);
+    if (idx < 0) return null;
+
+    this.pushUndoSnapshot();
+    const prev = this.pins[idx]!;
+    const updated: CorkboardPin = {
+      ...prev,
+      title: patch.title !== undefined ? patch.title.trim() || prev.title : prev.title,
+      subtitle:
+        patch.subtitle !== undefined ? patch.subtitle.trim() : prev.subtitle,
+      description:
+        patch.description !== undefined ? patch.description : prev.description,
+      backNote: patch.backNote !== undefined ? patch.backNote : prev.backNote,
+      flag: patch.flag ?? prev.flag,
+    };
+    this.pins[idx] = updated;
+    this.syncVisuals();
+    return updated;
+  }
+
+  /**
+   * Unpins an item from the active corkboard and stores it in the Case File Drawer (`unpinnedPins`)
+   * so it can be re-pinned at any time without losing forensic metadata or image captures.
+   */
+  public unpinPin(pinId: string): boolean {
+    const idx = this.pins.findIndex((p) => p.id === pinId);
+    if (idx < 0) return false;
+
+    this.pushUndoSnapshot();
+    const [target] = this.pins.splice(idx, 1);
+    if (target) {
+      this.unpinnedPins = [
+        target,
+        ...this.unpinnedPins.filter((p) => p.id !== target.id),
+      ].slice(0, MAX_PINS);
+    }
+    this.links = this.links.filter(
+      (l) => l.fromPinId !== pinId && l.toPinId !== pinId
+    );
+    if (this.selectedPinId === pinId) {
+      this.selectedPinId = null;
+    }
     this.syncVisuals();
     return true;
   }
 
-  public selectPinForString(pinId: string | null): CorkboardRedStringLink | null {
-    if (!pinId) {
-      this.selectedPinId = null;
-      return null;
+  /**
+   * Restores an unpinned exhibit from the Case File Drawer back onto the corkboard.
+   */
+  public restoreUnpinnedPin(pinId: string): CorkboardPin | null {
+    const idx = this.unpinnedPins.findIndex((p) => p.id === pinId);
+    if (idx < 0) return null;
+
+    this.pushUndoSnapshot();
+    const [restored] = this.unpinnedPins.splice(idx, 1);
+    if (!restored) return null;
+
+    if (!this.pins.some((p) => p.id === restored.id)) {
+      if (this.pins.length < MAX_PINS) {
+        this.pins.push(restored);
+      } else {
+        this.pins[this.pins.length - 1] = restored;
+      }
     }
+    this.syncVisuals();
+    return restored;
+  }
+
+  public removePin(
+    pinId: string,
+    options?: {
+      readonly confirmStoryCritical?: boolean;
+      readonly mode?: 'unpin' | 'delete';
+    }
+  ): boolean {
+    if (options?.mode === 'unpin') {
+      return this.unpinPin(pinId);
+    }
+
+    const idx = this.pins.findIndex((p) => p.id === pinId);
+    if (idx < 0) return false;
+    const target = this.pins[idx]!;
+
+    // Protect core case anchors from unconfirmed deletion, while allowing confirmed removal in the UI dialog
+    if (target.removable === false && !options?.confirmStoryCritical) {
+      return false;
+    }
+
+    this.pushUndoSnapshot();
+    this.pins.splice(idx, 1);
+    // Keep story-critical exhibits recoverable in the Case File Drawer so Case 01 can never be soft-locked
+    if (isStoryCriticalPin(target)) {
+      this.unpinnedPins = [
+        target,
+        ...this.unpinnedPins.filter((p) => p.id !== target.id),
+      ].slice(0, MAX_PINS);
+    } else {
+      this.unpinnedPins = this.unpinnedPins.filter((p) => p.id !== pinId);
+    }
+    this.links = this.links.filter(
+      (l) => l.fromPinId !== pinId && l.toPinId !== pinId
+    );
+    if (this.selectedPinId === pinId) {
+      this.selectedPinId = null;
+    }
+    this.syncVisuals();
+    return true;
+  }
+
+  public beginMovePin(pinId: string): void {
+    if (!this.pins.some((p) => p.id === pinId)) return;
+    this.pendingMoveSnapshot = this.captureHistoryFrame();
+    this.pendingMoveChanged = false;
+  }
+
+  public movePin(pinId: string, u: number, v: number): void {
+    const idx = this.pins.findIndex((p) => p.id === pinId);
+    if (idx < 0) return;
+    const prev = this.pins[idx]!;
+    const clampedU = Math.max(0.08, Math.min(0.92, u));
+    const clampedV = Math.max(0.12, Math.min(0.88, v));
+    if (
+      Math.abs(prev.u - clampedU) < 0.0005 &&
+      Math.abs(prev.v - clampedV) < 0.0005
+    ) {
+      return;
+    }
+    this.pendingMoveChanged = true;
+    this.pins[idx] = {
+      ...prev,
+      u: clampedU,
+      v: clampedV,
+    };
+    this.syncVisuals();
+  }
+
+  public commitMovePin(): void {
+    if (this.pendingMoveSnapshot && this.pendingMoveChanged) {
+      this.pushUndoSnapshot(this.pendingMoveSnapshot);
+    }
+    this.pendingMoveSnapshot = null;
+    this.pendingMoveChanged = false;
+  }
+
+  public selectPinForString(pinId: string): CorkboardStringLink | null {
+    if (!this.pins.some((p) => p.id === pinId)) return null;
     if (!this.selectedPinId) {
       this.selectedPinId = pinId;
       return null;
@@ -411,21 +981,22 @@ export class BureauCorkboardSystem {
       this.selectedPinId = null;
       return null;
     }
-    const created = this.linkPins(this.selectedPinId, pinId, 'Forensic link');
+
+    const fromId = this.selectedPinId;
     this.selectedPinId = null;
-    return created;
+    return this.linkPins(fromId, pinId, 'Forensic Link');
+  }
+
+  public clearPinSelection(): void {
+    this.selectedPinId = null;
   }
 
   public linkPins(
     fromPinId: string,
     toPinId: string,
-    tag = 'Linked exhibit'
-  ): CorkboardRedStringLink | null {
+    tag = 'Linked Clue'
+  ): CorkboardStringLink | null {
     if (fromPinId === toPinId) return null;
-    const hasFrom = this.pins.some((p) => p.id === fromPinId);
-    const hasTo = this.pins.some((p) => p.id === toPinId);
-    if (!hasFrom || !hasTo) return null;
-
     const duplicate = this.links.find(
       (l) =>
         (l.fromPinId === fromPinId && l.toPinId === toPinId) ||
@@ -434,93 +1005,258 @@ export class BureauCorkboardSystem {
     if (duplicate) return duplicate;
     if (this.links.length >= MAX_LINKS) return null;
 
-    const link: CorkboardRedStringLink = {
+    const fromPin = this.pins.find((p) => p.id === fromPinId);
+    const toPin = this.pins.find((p) => p.id === toPinId);
+    const storyCheck =
+      fromPin && toPin ? evaluateStoryConnection(fromPin, toPin) : null;
+
+    if (storyCheck?.milestoneTitle) {
+      this.completedMilestones.add(storyCheck.milestoneTitle);
+    }
+
+    const trimmedTag = tag.trim();
+    const resolvedTag =
+      (!trimmedTag ||
+        trimmedTag === 'Linked Clue' ||
+        trimmedTag === 'Forensic Link') &&
+      storyCheck?.suggestedTag
+        ? storyCheck.suggestedTag
+        : trimmedTag || 'Forensic Link';
+
+    this.pushUndoSnapshot();
+    const link: CorkboardStringLink = {
       id: `link_${fromPinId}_${toPinId}`,
       fromPinId,
       toPinId,
-      tag: tag.trim() || 'Linked exhibit',
+      tag: resolvedTag,
+      verifiedStoryConnection: Boolean(storyCheck?.verifiedStoryConnection),
     };
     this.links.push(link);
     this.syncVisuals();
     return link;
   }
 
+  public updateLinkTag(linkId: string, tag: string): CorkboardStringLink | null {
+    const idx = this.links.findIndex((l) => l.id === linkId);
+    if (idx < 0) return null;
+    this.pushUndoSnapshot();
+    const nextTag = tag.trim() || 'Forensic Link';
+    const updated: CorkboardStringLink = {
+      ...this.links[idx]!,
+      tag: nextTag,
+    };
+    this.links[idx] = updated;
+    return updated;
+  }
+
   public unlinkPins(linkId: string): boolean {
-    const next = this.links.filter((l) => l.id !== linkId);
-    if (next.length === this.links.length) return false;
-    this.links = next;
+    const before = this.links.length;
+    if (!this.links.some((l) => l.id === linkId)) return false;
+    this.pushUndoSnapshot();
+    this.links = this.links.filter((l) => l.id !== linkId);
+    if (this.links.length !== before) {
+      this.syncVisuals();
+      return true;
+    }
+    return false;
+  }
+
+  public undo(): boolean {
+    const prev = this.undoStack.pop();
+    if (!prev) return false;
+    this.redoStack.push(this.captureHistoryFrame());
+    this.pins = prev.pins.map((p) => ensurePinHasPlate({ ...p }));
+    this.unpinnedPins = prev.unpinnedPins.map((p) => ensurePinHasPlate({ ...p }));
+    this.links = prev.links.map((l) => ({ ...l }));
+    this.selectedPinId = null;
     this.syncVisuals();
     return true;
   }
 
-  /**
-   * Reconciles server-authoritative multiplayer Corkboard pins and oxblood red-string links
-   * onto the 3D South Wall Corkboard without disrupting local solo tests.
-   */
-  public applyServerEvidenceSync(
-    serverPins: readonly BureauSyncedPin[],
-    serverLinks: readonly BureauSyncedLink[],
-    boardSolved: boolean
-  ): void {
-    const existingDataUrls = new Map<string, string>();
-    for (const p of this.pins) {
-      if (p.dataUrl) existingDataUrls.set(p.id, p.dataUrl);
-    }
-
-    this.pins = serverPins.slice(0, MAX_PINS).map((p) => ({
-      id: p.id,
-      title: p.title,
-      subtitle: p.subtitle,
-      category: p.category,
-      u: p.u,
-      v: p.vCoord,
-      backNote: p.backNote,
-      dataUrl: existingDataUrls.get(p.id),
-    }));
-
-    this.links = serverLinks.slice(0, MAX_LINKS).map((l) => ({
-      id: l.id,
-      fromPinId: l.fromPinId,
-      toPinId: l.toPinId,
-      tag: l.tag,
-    }));
-
-    if (boardSolved || this.pins.length >= 5) {
-      this.act3PanelUnlocked = true;
-    }
-
+  public redo(): boolean {
+    const next = this.redoStack.pop();
+    if (!next) return false;
+    this.undoStack.push(this.captureHistoryFrame());
+    this.pins = next.pins.map((p) => ensurePinHasPlate({ ...p }));
+    this.unpinnedPins = next.unpinnedPins.map((p) => ensurePinHasPlate({ ...p }));
+    this.links = next.links.map((l) => ({ ...l }));
+    this.selectedPinId = null;
     this.syncVisuals();
+    return true;
   }
 
-  public updateCameraFocus(dtSec: number, camera: THREE.Camera): void {
-    if (!this.boardViewActive) return;
-    const smooth = 1 - Math.exp(-9 * Math.max(0.001, Math.min(0.05, dtSec)));
-    camera.position.lerp(this.targetCamPos, smooth);
-    camera.lookAt(this.targetLookAt);
+  public saveToStorage(storage?: Storage | null): boolean {
+    const target =
+      storage ??
+      (typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+        ? (globalThis.localStorage as Storage | undefined) ?? null
+        : null);
+    if (!target) return false;
+
+    const serializePinList = (
+      list: readonly CorkboardPin[],
+      photoMode: 'full' | 'compact' | 'none'
+    ) =>
+      list.map((p) => {
+        const isRealCapture =
+          p.id.startsWith('photo_') || p.id.startsWith('darkroom_print_');
+        let storedUrl: string | undefined;
+        if (isRealCapture) {
+          if (photoMode === 'full') storedUrl = p.dataUrl;
+          else if (photoMode === 'compact') storedUrl = p.syncDataUrl ?? p.dataUrl;
+        }
+        return {
+          ...p,
+          dataUrl: storedUrl,
+          syncDataUrl: photoMode === 'none' ? undefined : p.syncDataUrl,
+        };
+      });
+
+    const buildPayload = (photoMode: 'full' | 'compact' | 'none') =>
+      JSON.stringify({
+        version: 1,
+        act3PanelUnlocked: this.act3PanelUnlocked,
+        completedMilestones: Array.from(this.completedMilestones),
+        pins: serializePinList(this.pins, photoMode),
+        unpinnedPins: serializePinList(this.unpinnedPins, photoMode),
+        links: this.links,
+      });
+
+    try {
+      target.setItem(BUREAU_CORKBOARD_STORAGE_KEY, buildPayload('full'));
+      return true;
+    } catch {
+      try {
+        target.setItem(BUREAU_CORKBOARD_STORAGE_KEY, buildPayload('compact'));
+        return true;
+      } catch {
+        try {
+          target.setItem(BUREAU_CORKBOARD_STORAGE_KEY, buildPayload('none'));
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+
+  public loadFromStorage(storage?: Storage | null): boolean {
+    const target =
+      storage ??
+      (typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+        ? (globalThis.localStorage as Storage | undefined) ?? null
+        : null);
+    if (!target) return false;
+
+    try {
+      const raw = target.getItem(BUREAU_CORKBOARD_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as {
+        version?: number;
+        act3PanelUnlocked?: boolean;
+        completedMilestones?: string[];
+        pins?: CorkboardPin[];
+        unpinnedPins?: CorkboardPin[];
+        links?: CorkboardStringLink[];
+      };
+      if (!Array.isArray(parsed.pins) || parsed.pins.length === 0) {
+        return false;
+      }
+
+      const deserializePin = (p: CorkboardPin) =>
+        ensurePinHasPlate({
+          id: String(p.id),
+          title: String(p.title),
+          subtitle: String(p.subtitle ?? ''),
+          category: p.category ?? 'dossier',
+          u: Math.max(0.08, Math.min(0.92, Number(p.u) || 0.5)),
+          v: Math.max(0.12, Math.min(0.88, Number(p.v) || 0.5)),
+          dataUrl: typeof p.dataUrl === 'string' ? p.dataUrl : undefined,
+          syncDataUrl:
+            typeof p.syncDataUrl === 'string' ? p.syncDataUrl : undefined,
+          description:
+            typeof p.description === 'string' ? p.description : undefined,
+          backNote: typeof p.backNote === 'string' ? p.backNote : undefined,
+          flag: p.flag ?? 'unreviewed',
+          removable: p.removable,
+          capturedAtLabel: p.capturedAtLabel,
+          locationId: p.locationId,
+          subjectTag: p.subjectTag,
+          capturedBy: p.capturedBy,
+          zoomLabel: p.zoomLabel,
+        });
+
+      this.pins = parsed.pins.slice(0, MAX_PINS).map(deserializePin);
+      if (Array.isArray(parsed.unpinnedPins)) {
+        const activeIds = new Set(this.pins.map((p) => p.id));
+        this.unpinnedPins = parsed.unpinnedPins
+          .filter((p) => !activeIds.has(String(p.id)))
+          .slice(0, MAX_PINS)
+          .map(deserializePin);
+      }
+
+      if (Array.isArray(parsed.completedMilestones)) {
+        for (const m of parsed.completedMilestones) {
+          if (typeof m === 'string' && m.trim()) {
+            this.completedMilestones.add(m.trim());
+          }
+        }
+      }
+
+      if (Array.isArray(parsed.links)) {
+        const pinById = new Map(this.pins.map((p) => [p.id, p]));
+        this.links = parsed.links
+          .filter((l) => pinById.has(l.fromPinId) && pinById.has(l.toPinId))
+          .slice(0, MAX_LINKS)
+          .map((l) => {
+            const pA = pinById.get(String(l.fromPinId));
+            const pB = pinById.get(String(l.toPinId));
+            const evalCheck =
+              pA && pB ? evaluateStoryConnection(pA, pB) : null;
+            if (evalCheck?.milestoneTitle) {
+              this.completedMilestones.add(evalCheck.milestoneTitle);
+            }
+            return {
+              id: String(l.id),
+              fromPinId: String(l.fromPinId),
+              toPinId: String(l.toPinId),
+              tag: String(l.tag || 'Forensic Link'),
+              verifiedStoryConnection:
+                Boolean(l.verifiedStoryConnection) ||
+                Boolean(evalCheck?.verifiedStoryConnection),
+            };
+          });
+      }
+
+      if (parsed.act3PanelUnlocked) {
+        this.act3PanelUnlocked = true;
+      }
+
+      this.undoStack.length = 0;
+      this.redoStack.length = 0;
+      this.syncVisuals();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public evaluateFinalReconstruction(
     answers: Partial<Record<FinalReconstructionSlotId, string>>
   ): FinalReconstructionEvaluation {
-    const slotResults: Record<FinalReconstructionSlotId, boolean> = {
-      the_killer: false,
-      body_in_locker_7: false,
-      real_crash_hour: false,
-      hidden_5th_conspirator: false,
-      killers_location: false,
-    };
-
+    const slotResults = {} as Record<FinalReconstructionSlotId, boolean>;
     let solvedCount = 0;
+
     for (const slot of FINAL_RECONSTRUCTION_SLOTS) {
       const ok = answers[slot.id] === slot.correctValue;
       slotResults[slot.id] = ok;
-      if (ok) solvedCount++;
+      if (ok) solvedCount += 1;
     }
 
     const allCorrect = solvedCount === FINAL_RECONSTRUCTION_SLOTS.length;
     const verdictSummary = allCorrect
-      ? 'CASE 01 RECONSTRUCTION VERIFIED: Inspector Pratap & Subba Rao staged the 11:42 AM Yard 4 derailment around Keshav Rao\'s body in Locker #07 — and Subba Rao is calling from inside this building right now.'
-      : `${solvedCount} of ${FINAL_RECONSTRUCTION_SLOTS.length} reconstruction pins verified. Cross-check the Darkroom negative, 0.18s audio delay, and Archivist CRT mortuary log.`;
+      ? 'CASE 01 RECONSTRUCTION VERIFIED (5/5): Keshav Rao staged Locker #07 to expose Subba Rao & Pratap’s 11:42 AM Yard 4 cover-up—and has been calling Bureau 13 from inside the building all night!'
+      : `RECONSTRUCTION INCOMPLETE (${solvedCount}/5 verified). Cross-check Darkroom Roll #09, the 0.18s Crossing Bell sync, and Locker #07 Size 7 chappal.`;
 
     return {
       solvedCount,
@@ -531,112 +1267,138 @@ export class BureauCorkboardSystem {
     };
   }
 
-  public getSnapshot(): CorkboardSnapshot {
-    return {
-      boardViewActive: this.boardViewActive,
-      act3PanelUnlocked: this.isAct3PanelUnlocked(),
-      pins: this.pins.map((p) => ({ ...p })),
-      links: this.links.map((l) => ({ ...l })),
-      selectedPinId: this.selectedPinId,
-    };
+  private uvToWorld(u: number, v: number, out: THREE.Vector3): THREE.Vector3 {
+    const x = (0.5 - u) * BOARD_WIDTH_M;
+    const y = BOARD_CENTER_Y + (0.5 - v) * BOARD_HEIGHT_M;
+    return out.set(x, y, BOARD_FACE_Z);
   }
 
-  private uvToBoardWorld(u: number, v: number, out: THREE.Vector3): THREE.Vector3 {
-    // Facing South Wall (+Z): left-to-right runs from +X to -X
-    const worldX = (0.5 - u) * BOARD_USABLE_W;
-    const worldY = BOARD_CENTER_Y + (0.5 - v) * BOARD_USABLE_H;
-    return out.set(worldX, worldY, BOARD_Z - 0.012);
+  private resolveCachedImage(dataUrl: string): HTMLImageElement | null {
+    if (typeof Image === 'undefined') return null;
+    const existing = this.imageCache.get(dataUrl);
+    if (existing) {
+      return existing.complete && existing.naturalWidth > 0 ? existing : null;
+    }
+    const img = new Image();
+    img.onload = () => {
+      this.syncVisuals();
+    };
+    img.src = dataUrl;
+    this.imageCache.set(dataUrl, img);
+    return img.complete && img.naturalWidth > 0 ? img : null;
   }
 
   private syncVisuals(): void {
-    // 1. Update 3D Instanced Brass Pins
-    this.brassPinsInstanced.count = this.pins.length;
-    for (let i = 0; i < this.pins.length; i++) {
+    // 1. Update 3D brass thumbtack instances
+    const pinCount = Math.min(MAX_PINS, this.pins.length);
+    for (let i = 0; i < pinCount; i++) {
       const pin = this.pins[i]!;
-      this.uvToBoardWorld(pin.u, pin.v, this.dummyPos);
-      this.dummyPos.y += 0.075; // Top center of card
-      this.dummyQuat.identity();
-      this.dummyScale.set(1, 1, 1);
-      this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.brassPinsInstanced.setMatrixAt(i, this.dummyMatrix);
+      this.uvToWorld(pin.u, pin.v, this.tempPos);
+      this.tempPos.z = BOARD_FACE_Z - 0.012;
+      this.tempQuat.identity();
+      this.tempScale.set(1, 1, 1);
+      this.tempMatrix.compose(this.tempPos, this.tempQuat, this.tempScale);
+      this.pinInstancedMesh.setMatrixAt(i, this.tempMatrix);
     }
-    this.brassPinsInstanced.instanceMatrix.needsUpdate = true;
+    this.pinInstancedMesh.count = pinCount;
+    this.pinInstancedMesh.instanceMatrix.needsUpdate = true;
 
-    // 2. Update 3D Instanced Oxblood Red Strings (#9B1C1C)
-    let activeStrings = 0;
-    for (let i = 0; i < this.links.length; i++) {
+    // 2. Update 3D oxblood red string cylinders stretched cleanly between pin world coordinates
+    let activeLinks = 0;
+    for (let i = 0; i < this.links.length && activeLinks < MAX_LINKS; i++) {
       const link = this.links[i]!;
-      const from = this.pins.find((p) => p.id === link.fromPinId);
-      const to = this.pins.find((p) => p.id === link.toPinId);
-      if (!from || !to) continue;
+      const fromPin = this.pins.find((p) => p.id === link.fromPinId);
+      const toPin = this.pins.find((p) => p.id === link.toPinId);
+      if (!fromPin || !toPin) continue;
 
-      this.uvToBoardWorld(from.u, from.v, this.pA);
-      this.uvToBoardWorld(to.u, to.v, this.pB);
-      this.pA.y += 0.075;
-      this.pB.y += 0.075;
-      this.pA.z -= 0.01;
-      this.pB.z -= 0.01;
+      this.uvToWorld(fromPin.u, fromPin.v, this.tempVecA);
+      this.uvToWorld(toPin.u, toPin.v, this.tempVecB);
+      const dist = this.tempVecA.distanceTo(this.tempVecB);
+      if (dist < 0.01) continue;
 
-      this.segDir.subVectors(this.pB, this.pA);
-      const len = this.segDir.length();
-      if (len < 0.001) continue;
-
-      this.dummyPos.addVectors(this.pA, this.pB).multiplyScalar(0.5);
-      this.segDir.divideScalar(len);
-      this.dummyQuat.setFromUnitVectors(this.upAxis, this.segDir);
-      this.dummyScale.set(1, len, 1);
-      this.dummyMatrix.compose(this.dummyPos, this.dummyQuat, this.dummyScale);
-      this.redStringsInstanced.setMatrixAt(activeStrings, this.dummyMatrix);
-      activeStrings++;
+      this.tempPos
+        .copy(this.tempVecA)
+        .add(this.tempVecB)
+        .multiplyScalar(0.5);
+      this.tempPos.z = BOARD_FACE_Z - 0.016;
+      this.tempDir.copy(this.tempVecB).sub(this.tempVecA).normalize();
+      this.tempQuat.setFromUnitVectors(this.upVec, this.tempDir);
+      this.tempScale.set(1, dist, 1);
+      this.tempMatrix.compose(this.tempPos, this.tempQuat, this.tempScale);
+      this.stringInstancedMesh.setMatrixAt(activeLinks, this.tempMatrix);
+      activeLinks += 1;
     }
-    this.redStringsInstanced.count = activeStrings;
-    this.redStringsInstanced.instanceMatrix.needsUpdate = true;
+    this.stringInstancedMesh.count = activeLinks;
+    this.stringInstancedMesh.instanceMatrix.needsUpdate = true;
 
-    // 3. Redraw composite 2D canvas layer of pinned index/Polaroid cards
+    // 3. Re-composite pinned 2D photographs & evidence plates onto the 3D corkboard's dynamic CanvasTexture
     if (this.cardLayerCanvas) {
       const ctx = this.cardLayerCanvas.getContext('2d');
       if (ctx) {
-        const w = this.cardLayerCanvas.width;
-        const h = this.cardLayerCanvas.height;
-        ctx.clearRect(0, 0, w, h);
+        const cw = this.cardLayerCanvas.width;
+        const ch = this.cardLayerCanvas.height;
+        ctx.clearRect(0, 0, cw, ch);
 
         for (const pin of this.pins) {
-          const cx = pin.u * w;
-          const cy = pin.v * h;
-          const cw = 152;
-          const ch = 104;
-          const x = cx - cw * 0.5;
-          const y = cy - ch * 0.5;
+          const px = pin.u * cw;
+          const py = pin.v * ch;
+          const cardW = 148;
+          const cardH = 148;
+          const left = px - cardW * 0.5;
+          const top = py - 10;
 
+          // Subtle drop shadow against corkboard
           ctx.fillStyle = 'rgba(9, 9, 11, 0.34)';
-          ctx.fillRect(x + 4, y + 5, cw, ch);
+          ctx.fillRect(left + 3, top + 4, cardW, cardH);
 
+          // Archival matte card stock
           ctx.fillStyle =
             pin.category === 'photo' || pin.category === 'darkroom'
               ? '#EFECE6'
-              : '#D8C7A8';
-          ctx.fillRect(x, y, cw, ch);
+              : pin.category === 'note'
+                ? '#E6D49C'
+                : '#D8C7A8';
+          ctx.fillRect(left, top, cardW, cardH);
+          ctx.strokeStyle = '#2B2824';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(left, top, cardW, cardH);
 
-          ctx.strokeStyle =
-            pin.category === 'darkroom'
-              ? '#9B1C1C'
-              : pin.category === 'audio'
-                ? '#9FB3A8'
-                : '#3A3D40';
-          ctx.lineWidth = 3;
-          ctx.strokeRect(x + 2, y + 2, cw - 4, ch - 4);
+          // Exact 4:3 photograph / archival plate window (132×99) rendered directly onto the 3D South Wall
+          const imgX = left + 8;
+          const imgY = top + 10;
+          const imgW = cardW - 16; // 132
+          const imgH = 99; // exact 4:3
+          const img = pin.dataUrl ? this.resolveCachedImage(pin.dataUrl) : null;
+          if (img) {
+            const srcRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+            const dstRatio = imgW / imgH;
+            let sx = 0;
+            let sy = 0;
+            let sw = img.naturalWidth;
+            let sh = img.naturalHeight;
+            if (srcRatio > dstRatio) {
+              sw = img.naturalHeight * dstRatio;
+              sx = (img.naturalWidth - sw) * 0.5;
+            } else {
+              sh = img.naturalWidth / dstRatio;
+              sy = (img.naturalHeight - sh) * 0.5;
+            }
+            ctx.drawImage(img, sx, sy, sw, sh, imgX, imgY, imgW, imgH);
+            ctx.strokeStyle = 'rgba(20, 20, 23, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(imgX, imgY, imgW, imgH);
+          } else {
+            ctx.fillStyle = '#1D1C1B';
+            ctx.fillRect(imgX, imgY, imgW, imgH);
+          }
 
+          // Preserved descriptive caption underneath photograph
           ctx.fillStyle = '#141417';
-          ctx.font = 'bold 14px Georgia, serif';
-          ctx.fillText(pin.title.slice(0, 20), x + 10, y + 36);
-
-          ctx.fillStyle = '#3A3D40';
-          ctx.font = '11px monospace';
-          ctx.fillText(pin.subtitle.slice(0, 22), x + 10, y + 58);
-
-          ctx.fillStyle = '#9B1C1C';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(pin.category.toUpperCase(), x + 10, y + 86);
+          ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+          ctx.fillText(pin.title.slice(0, 20), left + 8, top + 124);
+          ctx.fillStyle = '#4B463F';
+          ctx.font = '9px ui-monospace, monospace';
+          ctx.fillText(pin.subtitle.slice(0, 24), left + 8, top + 138);
         }
 
         this.cardLayerTexture.needsUpdate = true;
@@ -645,9 +1407,15 @@ export class BureauCorkboardSystem {
   }
 
   public dispose(): void {
-    for (const res of this.ownedResources) {
-      res.dispose();
-    }
-    this.ownedResources.length = 0;
+    this.imageCache.clear();
+    this.cardLayerMesh.geometry.dispose();
+    (this.cardLayerMesh.material as THREE.Material).dispose();
+    this.cardLayerTexture.dispose();
+
+    this.pinInstancedMesh.geometry.dispose();
+    (this.pinInstancedMesh.material as THREE.Material).dispose();
+
+    this.stringInstancedMesh.geometry.dispose();
+    (this.stringInstancedMesh.material as THREE.Material).dispose();
   }
 }

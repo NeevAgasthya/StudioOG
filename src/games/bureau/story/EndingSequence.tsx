@@ -11,6 +11,8 @@ import type {
   BureauEndingVerdict,
   BureauRole,
 } from '../../../shared/protocol.ts';
+import { EvidenceCardMedia } from '../instruments/EvidenceCardMedia.tsx';
+import { renderProceduralEvidencePlate } from '../instruments/EvidencePlateRenderer.ts';
 import type { SquadForensicSummary } from './Case01Director.ts';
 
 export interface EndingSequenceProps {
@@ -105,8 +107,8 @@ function formatRoleName(role: BureauRole): string {
 }
 
 /**
- * Renders each of the 4 Ending A callback beats on a crisp procedural 2D Canvas
- * with taut oxblood red strings and zero external images.
+ * Renders each of the 4 Ending A callback beats using real captured 4:3 photographs
+ * and archival forensic plates — zero crude oval placeholders.
  */
 const SolvedCallbackVisual: React.FC<{
   readonly beatId: SolvedMontageBeat['id'];
@@ -114,7 +116,34 @@ const SolvedCallbackVisual: React.FC<{
 }> = ({ beatId, minute0PhotoDataUrl }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const roll09PlateUrl = useMemo(
+    () =>
+      beatId === 'roll09_daylight'
+        ? renderProceduralEvidencePlate({
+            id: 'pin_darkroom_roll09_bribe',
+            title: 'Roll #09 — 11:42 AM Daylight Inversion',
+            subtitle: 'Pratap & Subba Rao · 67° West Shadow',
+            category: 'darkroom',
+          })
+        : null,
+    [beatId]
+  );
+
+  const chappalPlateUrl = useMemo(
+    () =>
+      beatId === 'locker07_chappal'
+        ? renderProceduralEvidencePlate({
+            id: 'site2_locker07_chappal',
+            title: 'Locker #07 — Size 7 Chappal Evidence',
+            subtitle: 'Gandhi Hospital Cold Storage Tag',
+            category: 'dossier',
+          })
+        : null,
+    [beatId]
+  );
+
   useEffect(() => {
+    if (beatId !== 'line2_sticky') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -128,7 +157,7 @@ const SolvedCallbackVisual: React.FC<{
     ctx.fillStyle = '#181412';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle film grid
+    // Subtle archival grid
     ctx.strokeStyle = 'rgba(212, 163, 89, 0.08)';
     ctx.lineWidth = 1;
     for (let x = 24; x < w; x += 48) {
@@ -138,184 +167,181 @@ const SolvedCallbackVisual: React.FC<{
       ctx.stroke();
     }
 
-    if (beatId === 'line2_sticky') {
-      // Bakelite phone base + glowing Red Line 2 bulb
-      ctx.fillStyle = '#0D0D10';
-      ctx.fillRect(w * 0.12, h * 0.24, w * 0.34, h * 0.52);
-      ctx.strokeStyle = '#3A3D40';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(w * 0.12, h * 0.24, w * 0.34, h * 0.52);
+    // Bakelite phone base + glowing Red Line 2 indicator panel
+    ctx.fillStyle = '#0D0D10';
+    ctx.fillRect(w * 0.1, h * 0.2, w * 0.36, h * 0.6);
+    ctx.strokeStyle = '#3A3D40';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(w * 0.1, h * 0.2, w * 0.36, h * 0.6);
 
-      // Line 1 green (dim) vs Line 2 glowing crimson
-      ctx.fillStyle = '#2B593F';
-      ctx.beginPath();
-      ctx.arc(w * 0.22, h * 0.42, 10, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.fillStyle = '#1C2220';
+    ctx.fillRect(w * 0.14, h * 0.3, w * 0.12, 20);
+    ctx.fillStyle = '#2B593F';
+    ctx.fillRect(w * 0.145, h * 0.31, 18, 12);
+    ctx.fillStyle = '#9FB3A8';
+    ctx.font = 'bold 10px monospace';
+    ctx.fillText('L1', w * 0.18, h * 0.355);
 
-      const grad = ctx.createRadialGradient(
-        w * 0.34,
-        h * 0.42,
-        2,
-        w * 0.34,
-        h * 0.42,
-        42
-      );
-      grad.addColorStop(0, '#FF4D4D');
-      grad.addColorStop(0.35, '#9B1C1C');
-      grad.addColorStop(1, 'rgba(155, 28, 28, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(w * 0.34, h * 0.42, 42, 0, Math.PI * 2);
-      ctx.fill();
+    // Glowing Red Line 2 jewel bezel
+    const grad = ctx.createRadialGradient(
+      w * 0.34,
+      h * 0.34,
+      2,
+      w * 0.34,
+      h * 0.34,
+      36
+    );
+    grad.addColorStop(0, '#FF4D4D');
+    grad.addColorStop(0.38, '#9B1C1C');
+    grad.addColorStop(1, 'rgba(155, 28, 28, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(w * 0.28, h * 0.22, 86, 68);
+    ctx.fillStyle = '#FF5C5C';
+    ctx.fillRect(w * 0.325, h * 0.31, 22, 14);
 
-      ctx.fillStyle = '#EFECE6';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText('RED LINE 2 · ACTIVE', w * 0.16, h * 0.66);
+    ctx.fillStyle = '#EFECE6';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText('RED LINE 2 · ACTIVE', w * 0.14, h * 0.68);
+    ctx.fillStyle = '#9FB3A8';
+    ctx.font = '10px monospace';
+    ctx.fillText('INTERNAL BUILDING LOOP', w * 0.14, h * 0.75);
 
-      // Yellow sticky note on right
-      ctx.save();
-      ctx.translate(w * 0.72, h * 0.5);
-      ctx.rotate(-0.04);
-      ctx.fillStyle = '#E6CA63';
-      ctx.fillRect(-105, -68, 210, 136);
-      ctx.fillStyle = '#181412';
-      ctx.font = 'bold 13px monospace';
-      ctx.fillText('LINE 2 DEAD SINCE \'98', -90, -30);
-      ctx.font = '12px monospace';
-      ctx.fillText('Disconnected from street.', -90, -4);
-      ctx.fillText('ONLY rings from', -90, 20);
-      ctx.fillStyle = '#9B1C1C';
-      ctx.font = 'bold 13px monospace';
-      ctx.fillText('GROUND-FLOOR INTERCOM', -90, 44);
-      ctx.restore();
-    } else if (beatId === 'tea_stall_inverted') {
-      // Brightened & inverted Minute-0 Tea Stall reveal
-      ctx.fillStyle = '#C9D2CE';
-      ctx.fillRect(w * 0.08, h * 0.1, w * 0.84, h * 0.8);
+    // Yellow sticky note on right
+    ctx.save();
+    ctx.translate(w * 0.72, h * 0.5);
+    ctx.rotate(-0.03);
+    ctx.fillStyle = '#E6CA63';
+    ctx.fillRect(-112, -70, 224, 140);
+    ctx.fillStyle = '#181412';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText("LINE 2 DEAD SINCE '98", -96, -32);
+    ctx.font = '12px monospace';
+    ctx.fillText('Disconnected from street.', -96, -4);
+    ctx.fillText('ONLY rings from', -96, 20);
+    ctx.fillStyle = '#9B1C1C';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText('GROUND-FLOOR INTERCOM', -96, 46);
+    ctx.restore();
 
-      // Inverted awning & wet road pillar "11:42"
-      ctx.fillStyle = '#1F2426';
-      ctx.fillRect(w * 0.08, h * 0.1, w * 0.84, h * 0.18);
-      ctx.fillStyle = '#2A3034';
-      ctx.fillRect(w * 0.14, h * 0.28, 42, h * 0.62);
-      ctx.fillStyle = '#EFECE6';
-      ctx.font = 'bold 14px monospace';
-      ctx.fillText('11:42', w * 0.145, h * 0.56);
-
-      // Keshav's face clearly illuminated + 1997 SLR camera aimed UP at Room 13
-      ctx.fillStyle = '#141417';
-      ctx.beginPath();
-      ctx.ellipse(w * 0.54, h * 0.58, 52, 74, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#EFECE6';
-      ctx.beginPath();
-      ctx.arc(w * 0.54, h * 0.43, 24, 0, Math.PI * 2);
-      ctx.fill();
-      // 1997 35mm SLR Camera held to eye
-      ctx.fillStyle = '#09090B';
-      ctx.fillRect(w * 0.51, h * 0.4, 38, 20);
-      ctx.strokeStyle = '#D4A359';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(w * 0.56, h * 0.45, 8, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#9B1C1C';
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText('MINUTE-0 EXPOSURE INVERTED · KESHAV HOLDING 1997 SLR', w * 0.11, h * 0.84);
-      if (minute0PhotoDataUrl) {
-        ctx.fillStyle = 'rgba(20,20,23,0.72)';
-        ctx.fillRect(w * 0.72, h * 0.14, 108, 22);
-        ctx.fillStyle = '#D4A359';
-        ctx.font = '10px monospace';
-        ctx.fillText('FRAME #01 SYNCED', w * 0.73, h * 0.21);
-      }
-    } else if (beatId === 'roll09_daylight') {
-      // Split screen: left blown-out white print -> right inverted midday bribe
-      ctx.fillStyle = '#ECE9E2';
-      ctx.fillRect(w * 0.06, h * 0.12, w * 0.38, h * 0.76);
-      ctx.fillStyle = '#9A968E';
-      ctx.font = '12px monospace';
-      ctx.fillText('RAW PRINT: BLANK WHITE', w * 0.1, h * 0.52);
-
-      // Inverted daylight scene on right
-      ctx.fillStyle = '#D8C7A8';
-      ctx.fillRect(w * 0.48, h * 0.12, w * 0.46, h * 0.76);
-      ctx.fillStyle = '#3A3D40';
-      ctx.fillRect(w * 0.48, h * 0.64, w * 0.46, h * 0.24);
-      // Pratap & Subba Rao silhouettes + cash parcel
-      ctx.fillStyle = '#141417';
-      ctx.beginPath();
-      ctx.ellipse(w * 0.62, h * 0.5, 22, 46, 0, 0, Math.PI * 2);
-      ctx.ellipse(w * 0.8, h * 0.52, 20, 42, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#D4A359';
-      ctx.fillRect(w * 0.67, h * 0.46, 36, 14);
-      // 67° west shadow
-      ctx.fillStyle = 'rgba(9,9,11,0.45)';
-      ctx.beginPath();
-      ctx.moveTo(w * 0.58, h * 0.66);
-      ctx.lineTo(w * 0.51, h * 0.84);
-      ctx.lineTo(w * 0.86, h * 0.84);
-      ctx.lineTo(w * 0.83, h * 0.66);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#141417';
-      ctx.font = 'bold 11px monospace';
-      ctx.fillText('ROLL #09 INVERTED · 11:42 AM SUN', w * 0.51, h * 0.21);
-    } else {
-      // Locker #07 Size 7 Chappal vs Size 10 Railway ID
-      ctx.fillStyle = '#EFECE6';
-      ctx.fillRect(w * 0.08, h * 0.16, w * 0.36, h * 0.68);
-      ctx.fillStyle = '#141417';
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText('RAILWAY ID · KESHAV RAO', w * 0.1, h * 0.27);
-      ctx.font = '12px monospace';
-      ctx.fillText('HEIGHT: 6\' 1" (185 cm)', w * 0.1, h * 0.42);
-      ctx.fillStyle = '#9B1C1C';
-      ctx.font = 'bold 15px monospace';
-      ctx.fillText('BOOT SIZE: 10', w * 0.1, h * 0.58);
-      ctx.fillStyle = '#3A3D40';
-      ctx.font = '11px monospace';
-      ctx.fillText('SOUTH CENTRAL RAILWAY', w * 0.1, h * 0.74);
-
-      ctx.fillStyle = '#202226';
-      ctx.fillRect(w * 0.54, h * 0.16, w * 0.38, h * 0.68);
-      ctx.strokeStyle = '#9FB3A8';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(w * 0.54, h * 0.16, w * 0.38, h * 0.68);
-      ctx.fillStyle = '#D8C7A8';
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText('LOCKER #07 EVIDENCE', w * 0.58, h * 0.27);
-      // Chappal silhouette
-      ctx.fillStyle = '#8C5B3C';
-      ctx.beginPath();
-      ctx.ellipse(w * 0.73, h * 0.5, 54, 22, -0.15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#D4A359';
-      ctx.font = 'bold 15px monospace';
-      ctx.fillText('CHAPPAL SIZE: 7', w * 0.6, h * 0.73);
-    }
-
-    // Taut oxblood red string snapping across both halves of every callback frame
+    // Taut oxblood red string linking Line 2 switch to sticky note
     ctx.strokeStyle = '#9B1C1C';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(w * 0.38, h * 0.3);
-    ctx.lineTo(w * 0.64, h * 0.64);
+    ctx.moveTo(w * 0.36, h * 0.35);
+    ctx.lineTo(w * 0.62, h * 0.6);
     ctx.stroke();
 
-    // Brass pushpins
     for (const [px, py] of [
-      [w * 0.38, h * 0.3],
-      [w * 0.64, h * 0.64],
+      [w * 0.36, h * 0.35],
+      [w * 0.62, h * 0.6],
     ]) {
       ctx.fillStyle = '#D4A359';
-      ctx.beginPath();
-      ctx.arc(px!, py!, 5.5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(px! - 4, py! - 4, 8, 8);
     }
-  }, [beatId, minute0PhotoDataUrl]);
+  }, [beatId]);
+
+  if (beatId === 'tea_stall_inverted') {
+    return (
+      <div className="rounded-[14px] border border-[#D4A359]/35 bg-[#111012] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+        <EvidenceCardMedia
+          id="minute0_tea_stall_raw"
+          title="Minute-0 Capture · Frame #01"
+          subtitle={
+            minute0PhotoDataUrl
+              ? 'Actual 35mm SLR Exposure · Bureau 13 Window'
+              : 'Deccan Tea Stall · 11:15 PM'
+          }
+          category="photo"
+          dataUrl={minute0PhotoDataUrl}
+          variant="compact"
+          showCaption
+        />
+        <EvidenceCardMedia
+          id="minute0_tea_stall_inverted"
+          title="Brightened & Inverted Exposure"
+          subtitle="Keshav Rao Holding 1997 SLR Facing Room 13"
+          category="darkroom"
+          dataUrl={minute0PhotoDataUrl}
+          imageFilter="invert(0.86) brightness(1.32) contrast(1.24)"
+          variant="compact"
+          showCaption
+        />
+      </div>
+    );
+  }
+
+  if (beatId === 'roll09_daylight') {
+    return (
+      <div className="rounded-[14px] border border-[#D4A359]/35 bg-[#111012] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+        <div className="rounded-[7px] bg-[#EFECE6] p-1.5 border border-[#141417]/20 text-[#141417]">
+          <div className="aspect-[4/3] w-full rounded-[4px] bg-gradient-to-br from-[#F7F5EF] via-[#EAE6DC] to-[#DCD7CA] border border-[#141417]/15 flex flex-col items-center justify-center p-4 text-center">
+            <span className="font-mono text-[11px] font-bold tracking-wider text-[#6E675C]">
+              RAW PRINT · OVEREXPOSED
+            </span>
+            <span className="font-mono text-[10px] text-[#8A8377] mt-1">
+              WHITE-OUT NEGATIVE SHEET · ROLL #09
+            </span>
+          </div>
+          <div className="pt-2 px-0.5">
+            <div className="text-xs font-semibold leading-tight">
+              Raw Roll #09 Sheet
+            </div>
+            <div className="text-[10px] font-mono text-[#3A3D40] mt-0.5">
+              Appears Blank White Before Inversion
+            </div>
+          </div>
+        </div>
+        <EvidenceCardMedia
+          id="pin_darkroom_roll09_bribe"
+          title="Inverted 11:42 AM Daylight Frame"
+          subtitle="Pratap Paying Subba Rao · 67° West Shadow"
+          category="darkroom"
+          dataUrl={roll09PlateUrl}
+          variant="compact"
+          showCaption
+        />
+      </div>
+    );
+  }
+
+  if (beatId === 'locker07_chappal') {
+    return (
+      <div className="rounded-[14px] border border-[#D4A359]/35 bg-[#111012] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+        <div className="rounded-[7px] bg-[#EFECE6] p-3 border border-[#141417]/20 text-[#141417] flex flex-col justify-between aspect-[4/3]">
+          <div className="border-b border-[#141417]/15 pb-1.5">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-[#3A3D40]">
+              South Central Railway · ID #SCR-4091
+            </div>
+            <div className="font-semibold text-sm mt-0.5">
+              Keshav Rao (Signal Inspector)
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+            <div>
+              <div className="text-[10px] text-[#6E675C]">HEIGHT</div>
+              <div className="font-bold">6&apos; 1&quot; (185 cm)</div>
+            </div>
+            <div>
+              <div className="text-[10px] text-[#6E675C]">STANDARD ISSUE</div>
+              <div className="font-bold text-[#9B1C1C]">BOOT SIZE 10</div>
+            </div>
+          </div>
+          <div className="text-[10px] font-mono text-[#4B463F]">
+            SECUNDERABAD DIVISION · VERIFIED REGISTRY
+          </div>
+        </div>
+        <EvidenceCardMedia
+          id="site2_locker07_chappal"
+          title="Locker #07 Footwear Exhibit"
+          subtitle="Scorched Chappal · Size 7 (Subba Rao)"
+          category="dossier"
+          dataUrl={chappalPlateUrl}
+          variant="compact"
+          showCaption
+        />
+      </div>
+    );
+  }
 
   return (
     <canvas
@@ -438,7 +464,7 @@ const DarkroomDoorwayPolaroidVisual: React.FC<{
 
   return (
     <div className="relative mx-auto w-full max-w-[440px] rounded-[6px] bg-[#EFECE6] p-3 pb-10 shadow-2xl border border-[#D8C7A8]/40">
-      <div className="relative overflow-hidden rounded-[2px] bg-[#1F0709] aspect-[16/10]">
+      <div className="relative overflow-hidden rounded-[2px] bg-[#1F0709] aspect-[4/3]">
         {capturedPolaroidDataUrl ? (
           <img
             src={capturedPolaroidDataUrl}
@@ -453,7 +479,7 @@ const DarkroomDoorwayPolaroidVisual: React.FC<{
           <canvas
             ref={canvasRef}
             width={440}
-            height={275}
+            height={330}
             style={{ opacity: Math.max(0.06, developProgress01) }}
             className="w-full h-full block transition-opacity duration-500"
           />
@@ -614,10 +640,10 @@ export const EndingSequence: React.FC<EndingSequenceProps> = ({
         className="absolute inset-0 z-40 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-[#09090B]/75 via-[#141417]/82 to-[#2E1E11]/84 overflow-y-auto"
       >
         {!solvedSummaryOpen ? (
-          <div className="w-full max-w-2xl rounded-[22px] bg-[#141417]/95 border border-[#D4A359]/50 p-5 sm:p-6 text-[#EFECE6] shadow-2xl flex flex-col gap-4">
+          <div className="w-full max-w-2xl rounded-[22px] bg-[#141417]/95 border border-[#D4A359]/50 p-5 sm:p-6 text-[#EFECE6] shadow-2xl flex flex-col gap-4 transition-opacity duration-200">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#D4A359]">
+                <div className="text-[10px] font-mono uppercase tracking-[0.2em] tabular-nums text-[#D4A359]">
                   {activeSolvedBeat.indexLabel} · CASE ARCHIVED
                 </div>
                 <h2 className="text-lg sm:text-xl font-semibold tracking-[-0.03em] text-[#EFECE6] mt-0.5">
@@ -630,7 +656,7 @@ export const EndingSequence: React.FC<EndingSequenceProps> = ({
                   setSolvedSummaryOpen(true);
                   onAtmosphereChange?.('police_sunrise', 1.0);
                 }}
-                className="min-h-[44px] px-3.5 rounded-[10px] bg-[#EFECE6]/10 hover:bg-[#EFECE6]/18 text-xs font-medium text-[#EFECE6] inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-[10px] bg-[#EFECE6]/10 hover:bg-[#EFECE6]/18 text-xs font-medium text-[#EFECE6] inline-flex items-center gap-1.5 transition-colors duration-150"
               >
                 <FastForward className="w-3.5 h-3.5 text-[#D4A359]" />
                 <span>Skip to Summary</span>
@@ -646,7 +672,7 @@ export const EndingSequence: React.FC<EndingSequenceProps> = ({
               <p className="text-xs sm:text-sm text-[#D8C7A8] leading-relaxed">
                 {activeSolvedBeat.caption}
               </p>
-              <span className="shrink-0 px-2.5 py-1 rounded-[6px] bg-[#9B1C1C]/25 border border-[#9B1C1C] font-mono text-[11px] text-[#EFECE6]">
+              <span className="shrink-0 px-2.5 py-1 rounded-[6px] bg-[#9B1C1C]/25 border border-[#9B1C1C] font-mono text-[11px] tabular-nums text-[#EFECE6]">
                 {activeSolvedBeat.stringLabel}
               </span>
             </div>
@@ -662,7 +688,7 @@ export const EndingSequence: React.FC<EndingSequenceProps> = ({
                     onPlayAudioCue?.('red_string_snap');
                   }}
                   aria-label={`Jump to callback ${idx + 1}: ${beat.title}`}
-                  className={`h-1.5 rounded-full transition-colors ${
+                  className={`h-1.5 rounded-full transition-colors duration-150 ${
                     idx <= solvedBeatIdx ? 'bg-[#D4A359]' : 'bg-[#EFECE6]/18'
                   }`}
                 />

@@ -34,12 +34,12 @@ const EXPENSE_ADVANCE_BEATS: readonly {
   {
     speaker: 'Subba Rao (Red Line 2)',
     dialogue:
-      '"Five hundred rupees wired to your Room 13 ledger. Stick to the lost property report — do NOT poke around Jubilee Mortuary Locker #07."',
+      '"Five hundred rupees wired to your Room 13 ledger. Stick to the lost property report — do NOT poke around Gandhi Hospital Mortuary Locker #07."',
     radioBulletin: {
       id: 'radio_bulletin_1',
       frequencyLabel: 'ALL INDIA RADIO · HYDERABAD MW 738 kHz',
-      headline: 'BREAKING BULLETIN: JUBILEE MORTUARY LOCK #07 TAMPERED',
-      body: 'Railway police sealed Ward C after a night orderly discovered an altered 1997 intake tag on Locker #07 matching a 6\'1" railway employee.',
+      headline: 'BREAKING BULLETIN: GANDHI MORTUARY LOCK #07 TAMPERED',
+      body: 'Railway police sealed Ward C after night clerk Narsing discovered an altered 1997 intake tag on Locker #07 where a Size 7 chappal contradicted the 6\'1" railway profile.',
     },
     pinTitle: 'Line 2 Advance #1 (₹500)',
     pinSubtitle: 'Subba Rao Warned Off Locker #07',

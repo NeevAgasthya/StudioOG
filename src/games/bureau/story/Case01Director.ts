@@ -26,6 +26,12 @@ export interface Case01ObjectiveChip {
   readonly headline: string;
   readonly subtext: string;
   readonly urgent: boolean;
+  readonly recommendedLocationId?:
+    | 'bureau_hq'
+    | 'signal_cabin_4'
+    | 'mortuary_annex'
+    | 'quarters_14b'
+    | 'parcel_godown';
 }
 
 export interface SquadDetectiveSummaryEntry {
@@ -62,6 +68,7 @@ export interface Case01DirectorSnapshot {
   readonly finalLockInUsed: boolean;
   readonly subbaRaoCallsCount: number;
   readonly witnessesLostCount: number;
+  readonly discoveredFieldClueIds: readonly string[];
   readonly thunderIntensity01: number;
   readonly activeRadioBulletin: RadioBulletinEvent | null;
   readonly minute0PhotoDataUrl: string | null;
@@ -113,7 +120,7 @@ export const WITNESS_DEATH_BULLETINS: readonly WitnessBulletinTemplate[] = [
     id: 'bulletin_witness_narsing_1142',
     witnessName: 'Mortuary Clerk Narsing',
     frequencyLabel: 'ALL INDIA RADIO · SECUNDERABAD MW 738 kHz',
-    headline: 'BREAKING: JUBILEE MORTUARY NIGHT CLERK COLLAPSES ON DUTY',
+    headline: 'BREAKING: GANDHI MORTUARY NIGHT CLERK COLLAPSES ON DUTY',
     body: 'Authorities rule out foul play in Ward C after a sudden breaker surge knocked out the corridor lamps. The annex wall clock stopped at 11:42.',
   },
   {
@@ -171,6 +178,7 @@ export class Case01Director {
   private finalLockInUsed = false;
   private subbaRaoCallsCount = 0;
   private witnessesLostCount = 0;
+  private readonly discoveredFieldClues = new Set<string>();
   private thunderIntensity01 = 0.15;
   private activeRadioBulletin: RadioBulletinEvent | null = null;
   private endingVerdict: BureauEndingVerdict | null = null;
@@ -192,6 +200,7 @@ export class Case01Director {
     if (dataUrl) {
       this.minute0PhotoDataUrl = dataUrl;
     }
+    this.discoveredFieldClues.add('minute0_tea_stall');
     if (this.minute0PhotoPinned) {
       this.emitSnapshot();
       return false;
@@ -214,6 +223,34 @@ export class Case01Director {
     this.line2JobAccepted = true;
     if (this.phase === 'MINUTE_ZERO') {
       this.phase = 'ACT_1';
+    }
+    this.emitSnapshot();
+  }
+
+  /**
+   * Tracks field clue discoveries across Secunderabad sites and naturally advances
+   * `ACT_1 -> ACT_2` once 2+ field leads have been uncovered even if the player
+   * has not requested extra Line 2 advances.
+   */
+  public recordFieldClueDiscovered(clueId: string): void {
+    if (this.isEnded()) return;
+    this.discoveredFieldClues.add(clueId);
+    if (clueId === 'site4_pratap_confession_roll09') {
+      this.recordPratapConfessed();
+      return;
+    }
+    const fieldSiteClueCount = Array.from(this.discoveredFieldClues).filter(
+      (id) =>
+        id.startsWith('site1_') ||
+        id.startsWith('site2_') ||
+        id.startsWith('site3_')
+    ).length;
+    if (
+      (this.phase === 'MINUTE_ZERO' || this.phase === 'ACT_1') &&
+      fieldSiteClueCount >= 2
+    ) {
+      this.line2JobAccepted = true;
+      this.phase = 'ACT_2';
     }
     this.emitSnapshot();
   }
@@ -287,6 +324,7 @@ export class Case01Director {
    */
   public recordPratapConfessed(): boolean {
     if (this.isEnded()) return false;
+    this.discoveredFieldClues.add('site4_pratap_confession_roll09');
     if (this.pratapConfessed) return false;
     this.pratapConfessed = true;
     this.cardboardUndersideUnlocked = true;
@@ -301,6 +339,7 @@ export class Case01Director {
    */
   public recordRoll09Recovered(): void {
     if (this.isEnded()) return;
+    this.discoveredFieldClues.add('pin_roll_09_canister');
     this.cardboardUndersideUnlocked = true;
     this.roll09Recovered = true;
     this.phase = 'ACT_3_CLIMAX';
@@ -313,6 +352,7 @@ export class Case01Director {
    */
   public recordRoll09Inverted(): void {
     if (this.isEnded()) return;
+    this.discoveredFieldClues.add('pin_darkroom_roll09_bribe');
     this.roll09Recovered = true;
     this.roll09Inverted = true;
     this.triggerPowerBreakerClimax('roll09_inverted');
@@ -454,6 +494,7 @@ export class Case01Director {
         headline: 'Case 01 — The Exposure Solved',
         subtext: 'Subba Rao cover-up exposed and Platform 6 rig defused.',
         urgent: false,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (this.phase === 'ENDING_UNSOLVED') {
@@ -464,6 +505,7 @@ export class Case01Director {
         headline: 'The 04:10 AM Express Cleared Yard 4',
         subtext: 'Bureau 13 dossier sealed.',
         urgent: true,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (this.breakerTripped) {
@@ -475,6 +517,7 @@ export class Case01Director {
         subtext:
           'You have ONE Final 5-Pin Lock-In on the South Wall Corkboard before the 04:10 AM Express.',
         urgent: true,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (!this.minute0PhotoPinned) {
@@ -482,10 +525,11 @@ export class Case01Director {
         stepId: 'minute0_camera_window',
         actLabel: 'MINUTE 0 · 11:15 PM',
         clockHint: 'NORTH WINDOW',
-        headline: 'Test 35mm SLR Camera [2] at the Rain Window',
+        headline: 'Test the 35mm camera [2] at the north window',
         subtext:
           'Frame the match flame beneath the Deccan Tea Stall awning and press [Space] to pin it to the Corkboard.',
         urgent: false,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (!this.line2JobAccepted) {
@@ -493,10 +537,11 @@ export class Case01Director {
         stepId: 'minute0_answer_line2',
         actLabel: 'MINUTE 0 · LINE 2',
         clockHint: 'ROTARY PHONE [6]',
-        headline: 'Answer Red Line 2 on the Rotary Phone [6]',
+        headline: 'Answer Line 2 on the desk phone [6]',
         subtext:
           'Red Line 2 bulb is glowing. Subba Rao is offering ₹500 to trace Keshav\'s 11:42 brass watch and Roll #09.',
         urgent: true,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (this.roll09Recovered && !this.roll09Inverted) {
@@ -504,10 +549,11 @@ export class Case01Director {
         stepId: 'act3_invert_roll09',
         actLabel: 'ACT III · DARKROOM',
         clockHint: 'ENLARGER [4]',
-        headline: 'Develop Roll #09 & Hit Negative Invert [4]',
+        headline: 'Develop Roll #09 & toggle Negative Invert [4]',
         subtext:
           'Carry Roll #09 into the Crimson Darkroom, dip the "blank white" print, and toggle Negative Invert.',
         urgent: true,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (this.cardboardUndersideUnlocked && !this.roll09Recovered) {
@@ -515,10 +561,11 @@ export class Case01Director {
         stepId: 'act3_recover_roll09',
         actLabel: 'ACT III · ROOM 13',
         clockHint: 'FROZEN 11:42 CLOCK',
-        headline: 'Inspect Underside of Dusty Box Beneath 11:42 Clock',
+        headline: 'Inspect the underside of the dusty box beneath the 11:42 clock',
         subtext:
           'Pratap confessed: rotate the "Prev. Tenant — Room 13" carton upside down to rip off Roll #09.',
         urgent: true,
+        recommendedLocationId: 'bureau_hq',
       };
     }
     if (this.phase === 'ACT_2') {
@@ -530,16 +577,36 @@ export class Case01Director {
         subtext:
           'Cross-check Locker #07 and the Audio crossing-bell echo, then press [M] to dispatch to the Godown.',
         urgent: false,
+        recommendedLocationId: 'parcel_godown',
       };
     }
+
+    const hasSignalClue = Array.from(this.discoveredFieldClues).some((id) =>
+      id.startsWith('site1_')
+    );
+    const hasMortuaryClue = Array.from(this.discoveredFieldClues).some((id) =>
+      id.startsWith('site2_')
+    );
+    const nextSite = !hasSignalClue
+      ? 'signal_cabin_4'
+      : !hasMortuaryClue
+        ? 'mortuary_annex'
+        : 'quarters_14b';
+    const headline = !hasSignalClue
+      ? 'Travel to Signal Cabin 4 via the Dispatch Map [M]'
+      : !hasMortuaryClue
+        ? 'Travel to Gandhi Mortuary Annex via the Dispatch Map [M]'
+        : "Travel to Keshav's Quarters 14B via the Dispatch Map [M]";
+
     return {
       stepId: 'act1_investigate_sites',
       actLabel: 'ACT I · SECUNDERABAD',
       clockHint: 'DISPATCH MAP [M]',
-      headline: 'Investigate Yard 4 Sites & Call Line 2 for Leads',
+      headline,
       subtext:
-        'Open the Dispatch Map [M] to inspect Signal Cabin 4, Mortuary Annex, and Quarters 14-B.',
+        'Open the Dispatch Map [M] to inspect Signal Cabin 4, Mortuary Annex, and Quarters 14B.',
       urgent: false,
+      recommendedLocationId: nextSite,
     };
   }
 
@@ -557,6 +624,7 @@ export class Case01Director {
       finalLockInUsed: this.finalLockInUsed,
       subbaRaoCallsCount: this.subbaRaoCallsCount,
       witnessesLostCount: this.witnessesLostCount,
+      discoveredFieldClueIds: Array.from(this.discoveredFieldClues),
       thunderIntensity01: this.thunderIntensity01,
       activeRadioBulletin: this.activeRadioBulletin
         ? { ...this.activeRadioBulletin }

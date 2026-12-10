@@ -11,10 +11,12 @@ import {
 } from '../../engine/InteractionSystem.ts';
 import type { BureauParticleSystem } from '../../fx/ParticleSystem.ts';
 import type { BureauPhysicsWorld } from '../../physics/PhysicsWorld.ts';
+import { createRaindropWindowMaterial } from '../BureauOfficeShaders.ts';
 import {
   type BureauFieldSiteCallbacks,
   type BureauFieldSiteHandles,
   type BureauFieldSiteUpdateContext,
+  buildSecunderabadExteriorVista,
   createSiteExhibitTexture,
   mergeSiteParts,
   prepareSiteMergedPart,
@@ -72,36 +74,101 @@ export function buildQuartersScene(
   const ironMat = mats.getMaterial('brushed_oxidized_iron');
   const brassCanisterMat = mats.getMaterial('tungsten_brass');
 
+  const rainWindowMat = trackMat(createRaindropWindowMaterial());
+
   // =========================================================================
-  // 1. 9m × 7m PITCH-BLACK COLONIAL RAILWAY FLAT
+  // 0. EXTERIOR LALLAGUDA RAILWAY COLONY COURTYARD & MONSOON SKY DOME (3 draw calls)
+  // =========================================================================
+  roomRoot.add(
+    buildSecunderabadExteriorVista({
+      registerMaterial: trackMat,
+      preset: 'colony_courtyard',
+      skyRadius: 34,
+    })
+  );
+
+  // =========================================================================
+  // 1. 9m × 7m PITCH-BLACK COLONIAL RAILWAY FLAT WITH SHUTTERED WINDOW & PEELING PLASTER
   // =========================================================================
   const aoBounds = {
     floorY: 0,
     ceilingY: 3.1,
     roomHalfWidth: 4.5,
     roomHalfDepth: 3.5,
-    minCreaseFactor: 0.44,
+    minCreaseFactor: 0.42,
   };
   const shellParts: THREE.BufferGeometry[] = [
-    prepareSiteMergedPart(new THREE.PlaneGeometry(9.0, 3.1), {
-      pos: [0, 1.55, -3.5],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(9.0, 3.1), {
-      pos: [0, 1.55, 3.5],
-      rot: [0, Math.PI, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(7.0, 3.1), {
-      pos: [-4.5, 1.55, 0],
-      rot: [0, Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(7.0, 3.1), {
-      pos: [4.5, 1.55, 0],
-      rot: [0, -Math.PI * 0.5, 0],
-    }, aoBounds),
-    prepareSiteMergedPart(new THREE.PlaneGeometry(9.0, 7.0), {
-      pos: [0, 3.1, 0],
-      rot: [Math.PI * 0.5, 0, 0],
-    }, aoBounds),
+    // North Wall split around the Shuttered Colonial Window opening (x ∈ [-3.0, -1.4], y ∈ [1.1, 2.3])
+    // Left pier (x: -4.5 to -3.0)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(1.5, 3.1, 2, 4),
+      { pos: [-3.75, 1.55, -3.5] },
+      aoBounds
+    ),
+    // Right wall span (x: -1.4 to +4.5)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(5.9, 3.1, 6, 4),
+      { pos: [1.55, 1.55, -3.5] },
+      aoBounds
+    ),
+    // Below window sill (x: -3.0 to -1.4, y: 0 to 1.1)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(1.6, 1.1, 2, 2),
+      { pos: [-2.2, 0.55, -3.5] },
+      aoBounds
+    ),
+    // Above window lintel (x: -3.0 to -1.4, y: 2.3 to 3.1)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(1.6, 0.8, 2, 2),
+      { pos: [-2.2, 2.7, -3.5] },
+      aoBounds
+    ),
+    // South, West, East walls & Ceiling (subdivided for baked corner/baseboard AO)
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(9.0, 3.1, 8, 4),
+      {
+        pos: [0, 1.55, 3.5],
+        rot: [0, Math.PI, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(7.0, 3.1, 6, 4),
+      {
+        pos: [-4.5, 1.55, 0],
+        rot: [0, Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(7.0, 3.1, 6, 4),
+      {
+        pos: [4.5, 1.55, 0],
+        rot: [0, -Math.PI * 0.5, 0],
+      },
+      aoBounds
+    ),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(9.0, 7.0, 8, 6),
+      {
+        pos: [0, 3.1, 0],
+        rot: [Math.PI * 0.5, 0, 0],
+      },
+      aoBounds
+    ),
+    // Peeling damp plaster wall relief patches & exposed masonry lath edges
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.85, 0.52, 0.025), {
+      pos: [2.1, 2.15, -3.48],
+      rot: [0, 0, -0.08],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.025, 0.64, 0.92), {
+      pos: [-4.48, 0.92, -1.2],
+      rot: [0.11, 0, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.76, 0.44, 0.025), {
+      pos: [-1.8, 2.28, 3.48],
+      rot: [0, 0, 0.06],
+    }),
   ];
   roomRoot.add(
     mergeSiteParts('QuartersPeelingPlasterShell', shellParts, plasterMat, {
@@ -110,12 +177,60 @@ export function buildQuartersScene(
     })
   );
 
-  // Wooden floor + worktable + chemical shelves
+  // Rain-streaked glass pane in the North Colonial Window (x: -2.2, y: 1.7, z: -3.49)
+  const quartersRainGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.58, 1.18),
+    rainWindowMat
+  );
+  quartersRainGlass.name = 'QuartersNorthShutteredRainWindow';
+  quartersRainGlass.position.set(-2.2, 1.7, -3.49);
+  roomRoot.add(quartersRainGlass);
+
+  // Wooden floor + baseboards + ceiling beams + louvred window shutters + worktable + family shelf + chemical shelves
   const woodParts: THREE.BufferGeometry[] = [
-    prepareSiteMergedPart(new THREE.PlaneGeometry(9.0, 7.0), {
-      pos: [0, 0, 0],
-      rot: [-Math.PI * 0.5, 0, 0],
-    }, aoBounds),
+    prepareSiteMergedPart(
+      new THREE.PlaneGeometry(9.0, 7.0, 8, 6),
+      {
+        pos: [0, 0, 0],
+        rot: [-Math.PI * 0.5, 0, 0],
+      },
+      aoBounds
+    ),
+    // Perimeter teak baseboards & wainscot dado rails
+    prepareSiteMergedPart(new THREE.BoxGeometry(9.0, 0.14, 0.04), {
+      pos: [0, 0.07, -3.48],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(9.0, 0.14, 0.04), {
+      pos: [0, 0.07, 3.48],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.04, 0.14, 7.0), {
+      pos: [-4.48, 0.07, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.04, 0.14, 7.0), {
+      pos: [4.48, 0.07, 0],
+    }),
+    // Exposed colonial teak ceiling joists
+    prepareSiteMergedPart(new THREE.BoxGeometry(9.0, 0.14, 0.16), {
+      pos: [0, 3.03, -1.6],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(9.0, 0.14, 0.16), {
+      pos: [0, 3.03, 1.2],
+    }),
+    // North Colonial Window wooden frame, sill, and half-open louvred shutters
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.74, 0.07, 0.18), {
+      pos: [-2.2, 1.08, -3.45],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(1.74, 0.07, 0.14), {
+      pos: [-2.2, 2.32, -3.46],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.54, 1.18, 0.045), {
+      pos: [-2.92, 1.7, -3.36],
+      rot: [0, 0.48, 0],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.54, 1.18, 0.045), {
+      pos: [-1.48, 1.7, -3.36],
+      rot: [0, -0.52, 0],
+    }),
     // Wooden worktable (x: -2.2, z: -1.8)
     prepareSiteMergedPart(new THREE.BoxGeometry(1.85, 0.08, 0.95), {
       pos: [-2.2, 0.78, -1.8],
@@ -126,11 +241,47 @@ export function buildQuartersScene(
     prepareSiteMergedPart(new THREE.BoxGeometry(0.08, 0.76, 0.85), {
       pos: [-1.36, 0.38, -1.8],
     }),
-    // Chemical & film canister shelf unit along east wall (x: 4.15, z: -0.5)
+    // Framed Family Keepsake Shelf on West Wall (x: -4.32, y: 1.48, z: 0.55)
+    // Holds framed portraits of Keshav's wife & 8-year-old son + wooden toy locomotive
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.28, 0.045, 1.15), {
+      pos: [-4.35, 1.46, 0.55],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.04, 0.28, 0.22), {
+      pos: [-4.34, 1.62, 0.24],
+      rot: [0, 0.15, 0.08],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.04, 0.24, 0.19), {
+      pos: [-4.34, 1.6, 0.54],
+      rot: [0, -0.18, 0.08],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.09, 0.09, 0.18), {
+      pos: [-4.32, 1.52, 0.86],
+      rot: [0, 0.22, 0],
+    }),
+    // Chemical & film canister multi-tier shelf unit along east wall (x: 4.18, z: -0.5)
     prepareSiteMergedPart(new THREE.BoxGeometry(0.55, 1.9, 2.2), {
       pos: [4.18, 0.95, -0.5],
     }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.62, 0.05, 2.26), {
+      pos: [4.15, 1.4, -0.5],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.62, 0.05, 2.26), {
+      pos: [4.15, 0.92, -0.5],
+    }),
   ];
+  // 24 Wooden Clothespins clipping the 24 swaying 35mm film strips to the 3 overhead ceiling wires
+  const clipWireZs = [-1.2, 0.1, 1.35];
+  for (let i = 0; i < FILM_STRIP_COUNT; i++) {
+    const r = Math.floor(i / 8);
+    const c = i % 8;
+    const cx = -2.45 + c * 0.72;
+    const cz = clipWireZs[r]!;
+    woodParts.push(
+      prepareSiteMergedPart(new THREE.BoxGeometry(0.024, 0.065, 0.018), {
+        pos: [cx, 2.6, cz],
+      })
+    );
+  }
   roomRoot.add(
     mergeSiteParts('QuartersFloorTableAndShelf', woodParts, floorMat, {
       castShadow: true,
@@ -138,7 +289,7 @@ export function buildQuartersScene(
     })
   );
 
-  // Taut ceiling wires supporting the 24 film-strip curtains & 5 portraits
+  // Taut ceiling wires supporting the 24 film-strip curtains, 5 portraits & window security bars
   const wireParts: THREE.BufferGeometry[] = [];
   for (const wz of [-1.2, 0.1, 1.35]) {
     wireParts.push(
@@ -152,6 +303,22 @@ export function buildQuartersScene(
     prepareSiteMergedPart(new THREE.CylinderGeometry(0.008, 0.008, 4.4, 6), {
       pos: [0.3, 2.28, -3.28],
       rot: [0, 0, Math.PI * 0.5],
+    })
+  );
+  // Iron security bars across the North Colonial Window + developing trays on lower chemical shelf
+  for (let bx = -2.8; bx <= -1.6; bx += 0.3) {
+    wireParts.push(
+      prepareSiteMergedPart(new THREE.CylinderGeometry(0.012, 0.012, 1.2, 6), {
+        pos: [bx, 1.7, -3.46],
+      })
+    );
+  }
+  wireParts.push(
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.36, 0.06, 0.44), {
+      pos: [4.02, 0.97, -0.95],
+    }),
+    prepareSiteMergedPart(new THREE.BoxGeometry(0.36, 0.06, 0.44), {
+      pos: [4.02, 0.97, -0.35],
     })
   );
   roomRoot.add(mergeSiteParts('QuartersTautCeilingWires', wireParts, ironMat));
@@ -230,15 +397,38 @@ export function buildQuartersScene(
   portraitsMesh.position.set(0.3, 1.72, -3.26);
   roomRoot.add(portraitsMesh);
 
-  // C) Film Canisters #01–#08 on East Shelf (#09 conspicuously missing!)
+  // C) Film Canisters #01–#08 on East Shelf (#09 conspicuously missing!) + Amber Darkroom Reagent Bottles & Graduated Cylinders
   const canisterParts: THREE.BufferGeometry[] = [];
   for (let c = 0; c < 8; c++) {
     canisterParts.push(
       prepareSiteMergedPart(new THREE.CylinderGeometry(0.032, 0.032, 0.085, 8), {
-        pos: [3.95, 1.44, -1.25 + c * 0.19],
+        pos: [3.95, 1.465, -1.25 + c * 0.19],
       })
     );
   }
+  // Darkroom chemical reagent bottles (Developer, Stop Bath, Rapid Fixer, Hypo Clearing Agent) & graduated cylinder
+  for (let b = 0; b < 5; b++) {
+    const bz = -0.25 + b * 0.16;
+    const bh = b === 4 ? 0.24 : 0.18;
+    const br = b === 4 ? 0.024 : 0.044;
+    canisterParts.push(
+      prepareSiteMergedPart(new THREE.CylinderGeometry(br, br * 1.08, bh, 8), {
+        pos: [3.98, 0.945 + bh * 0.5, bz],
+      }),
+      prepareSiteMergedPart(new THREE.CylinderGeometry(br * 0.45, br * 0.55, 0.04, 6), {
+        pos: [3.98, 0.945 + bh + 0.02, bz],
+      })
+    );
+  }
+  // Brass diya oil lamp on the West family keepsake shelf + magnifying loupe on worktable
+  canisterParts.push(
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.045, 0.03, 0.035, 8), {
+      pos: [-4.29, 1.5, 0.68],
+    }),
+    prepareSiteMergedPart(new THREE.CylinderGeometry(0.038, 0.044, 0.045, 8), {
+      pos: [-1.62, 0.84, -1.62],
+    })
+  );
   const canistersMesh = mergeSiteParts(
     'FilmCanisters01To08Missing09',
     canisterParts,
@@ -386,7 +576,7 @@ export function buildQuartersScene(
   register(
     clippingsMesh,
     'quarters_1997_clippings',
-    '[E] Read 1997 Express Derailment Clippings',
+    '[E] 1997 Derailment Clippings — Read Coach S-3 Report',
     'Coach S-3 · 14 Dead Including Keshav\'s Wife & 8-Yr-Old Son',
     () => {
       callbacks?.onDiscovery?.({
@@ -407,7 +597,7 @@ export function buildQuartersScene(
   register(
     portraitsMesh,
     'quarters_five_portraits',
-    '[E] Inspect Drying Wire (5 Portraits)',
+    '[E] Drying Wire Portraits — Inspect 5 Conspirators',
     '3 Crossed Out · Pratap Untouched · 5th Bleached Pure White',
     () => {
       callbacks?.onDiscovery?.({
@@ -428,7 +618,7 @@ export function buildQuartersScene(
   register(
     canistersMesh,
     'quarters_film_canisters',
-    '[E] Check Chemical Shelf Canisters (#01–#08)',
+    '[E] Chemical Shelf Canisters — Check Roll #01–#08',
     'Canister #09 Missing From Row',
     () => {
       callbacks?.onDiscovery?.({
@@ -449,7 +639,7 @@ export function buildQuartersScene(
   register(
     wetNegativeMesh,
     'quarters_wet_corner_negative',
-    '[E] Backlight Freshly Dripping Wet Negative',
+    '[E] Wet Corner Negative — Backlight with Torch',
     'Dark Back Corner · Shine 3D Flashlight Behind Film',
     () => {
       revealWetNegativeWithTorch();
@@ -463,7 +653,7 @@ export function buildQuartersScene(
   register(
     exitDoorMesh,
     'site_return_dispatch_map',
-    '[E] Exit Quarters 14B (Dispatch Map)',
+    '[E] Quarters 14B Exit Door — Open Dispatch Map',
     'Return to Bureau 13 HQ or Travel',
     () => {
       callbacks?.onReturnToDispatch?.();
@@ -483,6 +673,9 @@ export function buildQuartersScene(
   const update = (dtSec: number, ctx: BureauFieldSiteUpdateContext): void => {
     const step = Math.max(0.001, Math.min(0.05, dtSec));
     elapsedSec += step;
+    rainWindowMat.uniforms.uTime.value = ctx.reducedMotion
+      ? elapsedSec * 0.25
+      : elapsedSec;
 
     const [px, , pz] = ctx.playerPosition;
     const stiffness = 14.0;

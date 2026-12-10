@@ -108,6 +108,7 @@ export class BureauParticleSystem {
   // Configurable anchors for room-specific emitters
   private smokeOrigin: [number, number, number] = [-1.45, 0.88, -0.35]; // Bureau 13 desk ashtray
   private secondarySmokeOrigin: [number, number, number] | null = null; // e.g. Deccan Tea Stall match flame
+  private lampConeOrigin: [number, number, number] | null = [0.78, 1.05, -1.68]; // Warm tungsten desk lamp pool
   private ventOrigin: [number, number, number] = [0.0, 3.48, -1.8]; // Overhead ceiling vent
   private rainZoneCenter: [number, number, number] = [0.0, 2.2, -5.8]; // Exterior monsoon window / courtyard
   private rippleZoneCenter: [number, number, number] = [0.0, 0.018, -1.15];
@@ -163,9 +164,14 @@ export class BureauParticleSystem {
     this.reducedMotion = reduced;
   }
 
+  public getLampConeOrigin(): readonly [number, number, number] | null {
+    return this.lampConeOrigin;
+  }
+
   public setAnchors(anchors: {
     readonly smokeOrigin?: readonly [number, number, number];
     readonly secondarySmokeOrigin?: readonly [number, number, number] | null;
+    readonly lampConeOrigin?: readonly [number, number, number] | null;
     readonly ventOrigin?: readonly [number, number, number];
     readonly rainZoneCenter?: readonly [number, number, number];
     readonly rippleZoneCenter?: readonly [number, number, number];
@@ -188,6 +194,21 @@ export class BureauParticleSystem {
           anchors.secondarySmokeOrigin[0],
           anchors.secondarySmokeOrigin[1],
           anchors.secondarySmokeOrigin[2],
+        ];
+      }
+    }
+    if (anchors.lampConeOrigin !== undefined) {
+      if (anchors.lampConeOrigin === null) {
+        this.lampConeOrigin = null;
+      } else if (this.lampConeOrigin) {
+        this.lampConeOrigin[0] = anchors.lampConeOrigin[0];
+        this.lampConeOrigin[1] = anchors.lampConeOrigin[1];
+        this.lampConeOrigin[2] = anchors.lampConeOrigin[2];
+      } else {
+        this.lampConeOrigin = [
+          anchors.lampConeOrigin[0],
+          anchors.lampConeOrigin[1],
+          anchors.lampConeOrigin[2],
         ];
       }
     }
@@ -340,13 +361,26 @@ export class BureauParticleSystem {
     idx: number,
     focusCenter: readonly [number, number, number]
   ): void {
-    this.posX[idx] = focusCenter[0] + this.rng.range(-4.2, 4.2);
-    this.posY[idx] = this.rng.range(0.35, 3.25);
-    this.posZ[idx] = focusCenter[2] + this.rng.range(-4.2, 4.2);
-    this.velX[idx] = this.rng.range(-0.07, 0.07);
-    this.velY[idx] = this.rng.range(-0.04, 0.06);
-    this.velZ[idx] = this.rng.range(-0.07, 0.07);
-    const sz = this.rng.range(0.014, 0.028);
+    const useLampCone = this.lampConeOrigin !== null && idx % 3 === 0;
+    if (useLampCone) {
+      const lamp = this.lampConeOrigin!;
+      this.posX[idx] = lamp[0] + this.rng.range(-0.62, 0.62);
+      this.posY[idx] = this.rng.range(0.76, 1.48);
+      this.posZ[idx] = lamp[2] + this.rng.range(-0.52, 0.52);
+      this.velX[idx] = this.rng.range(-0.028, 0.028);
+      this.velY[idx] = this.rng.range(0.012, 0.042);
+      this.velZ[idx] = this.rng.range(-0.028, 0.028);
+    } else {
+      this.posX[idx] = focusCenter[0] + this.rng.range(-4.2, 4.2);
+      this.posY[idx] = this.rng.range(0.35, 3.25);
+      this.posZ[idx] = focusCenter[2] + this.rng.range(-4.2, 4.2);
+      this.velX[idx] = this.rng.range(-0.07, 0.07);
+      this.velY[idx] = this.rng.range(-0.04, 0.06);
+      this.velZ[idx] = this.rng.range(-0.07, 0.07);
+    }
+    const sz = useLampCone
+      ? this.rng.range(0.016, 0.026)
+      : this.rng.range(0.014, 0.028);
     this.scaleX[idx] = sz;
     this.scaleY[idx] = sz;
     this.scaleZ[idx] = sz;
@@ -501,9 +535,10 @@ export class BureauParticleSystem {
       if (this.ageSec[idx]! >= this.lifeSec[idx]!) {
         this.respawnDustMote(idx, focusCenter);
       } else {
-        this.posX[idx] += this.velX[idx]! * effectiveDt;
+        const swirl = Math.sin(this.ageSec[idx]! * 1.9 + i * 0.7) * 0.012;
+        this.posX[idx] += (this.velX[idx]! + swirl) * effectiveDt;
         this.posY[idx] += this.velY[idx]! * effectiveDt;
-        this.posZ[idx] += this.velZ[idx]! * effectiveDt;
+        this.posZ[idx] += (this.velZ[idx]! - swirl * 0.7) * effectiveDt;
       }
       this.rotY[idx] = cameraYawRad;
       this.composeSlotMatrix(idx);

@@ -297,8 +297,8 @@ export class BureauEngine {
   }
 
   /**
-   * Explicitly disposes all geometries, materials, and textures on a room group
-   * when transitioning rooms, preventing any GPU memory leaks.
+   * Explicitly disposes all geometries, non-shared materials, and custom textures on a room group
+   * when transitioning rooms, preventing GPU memory leaks while keeping cached factory materials intact.
    */
   public static disposeRoomHierarchy(root: THREE.Object3D): void {
     root.traverse((obj) => {
@@ -309,6 +309,26 @@ export class BureauEngine {
           : [obj.material];
         for (const m of mats) {
           if (m instanceof THREE.Material) {
+            if (m.userData?.sharedFactoryMaterial === true) {
+              continue;
+            }
+            const texRecord = m as unknown as Record<string, unknown>;
+            for (const key of [
+              'map',
+              'roughnessMap',
+              'bumpMap',
+              'normalMap',
+              'emissiveMap',
+              'alphaMap',
+            ]) {
+              const maybeTex = texRecord[key];
+              if (
+                maybeTex instanceof THREE.Texture &&
+                maybeTex.userData?.sharedFactoryTexture !== true
+              ) {
+                maybeTex.dispose();
+              }
+            }
             m.dispose();
           }
         }
